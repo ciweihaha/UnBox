@@ -163,6 +163,43 @@ const vodSourceUrl = ref('')
 const liveSourceUrl = ref('')
 const showVodHistory = ref(false)
 const showLiveHistory = ref(false)
+
+// 设置页三个「历史」下拉共用一套开合：同一时刻只展开一个，点面板/触发按钮
+// 之外的任意位置或按 Esc 全部收起。各管各的会出现多个面板叠在一起、点空白不消失。
+type SourceHistoryKind = 'vod' | 'live' | 'tls'
+function sourceHistoryFlag(kind: SourceHistoryKind) {
+  return kind === 'vod' ? showVodHistory : kind === 'live' ? showLiveHistory : showTLSHistory
+}
+function closeSourceHistory() {
+  showVodHistory.value = false
+  showLiveHistory.value = false
+  showTLSHistory.value = false
+}
+function toggleSourceHistory(kind: SourceHistoryKind) {
+  const target = sourceHistoryFlag(kind)
+  // 先全关再翻转，保证同一时刻只有一个面板展开。
+  closeSourceHistory()
+  target.value = !target.value
+}
+const anySourceHistoryOpen = computed(() => showVodHistory.value || showLiveHistory.value || showTLSHistory.value)
+function onSourceHistoryDocClick(e: MouseEvent) {
+  const el = e.target as Element | null
+  if (el?.closest('.history-dropdown, .src-history-toggle')) return
+  closeSourceHistory()
+}
+function onSourceHistoryKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeSourceHistory()
+}
+// 只在有面板打开时监听：监听在本次点击派发结束后才挂上，不会立刻把自己关掉。
+watch(anySourceHistoryOpen, (open) => {
+  if (open) {
+    document.addEventListener('click', onSourceHistoryDocClick)
+    document.addEventListener('keydown', onSourceHistoryKeydown)
+  } else {
+    document.removeEventListener('click', onSourceHistoryDocClick)
+    document.removeEventListener('keydown', onSourceHistoryKeydown)
+  }
+})
 const homeHistory = ref<VodHistoryInfo[]>([])
 const currentVod = ref<{ site: string; vodID: string } | null>(null)
 const pendingSeek = ref(0)
@@ -1106,6 +1143,8 @@ async function addInsecureTLSHost() {
     insecureTLSHosts.value = (await ShellService.SetInsecureTLSHost(host, true)) ?? []
     insecureTLSInput.value = ''
     // 添加即展开已豁免列表：用户马上能看到刚加进去的站点，不用再点一次。
+    // 先全关再展开，与三个下拉共享开合保持一致。
+    closeSourceHistory()
     showTLSHistory.value = true
   } catch (e) {
     insecureTLSError.value = String(e)
@@ -1158,8 +1197,7 @@ async function importLiveSource() {
 async function reimportSource(kind: string, ref: string) {
   if (kind === 'vod') { vodSourceUrl.value = ref; await importVodSource() }
   else { liveSourceUrl.value = ref; await importLiveSource() }
-  showVodHistory.value = false
-  showLiveHistory.value = false
+  closeSourceHistory()
 }
 
 async function deleteSource(kind: string, ref: string) {
@@ -2236,6 +2274,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', closeCardContextMenu)
   document.removeEventListener('keydown', handleCardContextMenuKeydown)
+  document.removeEventListener('click', onSourceHistoryDocClick)
+  document.removeEventListener('keydown', onSourceHistoryKeydown)
   document.removeEventListener('keydown', handleAboutKeydown)
   uninstallWheelFallback?.()
   uninstallWheelFallback = null
@@ -2523,7 +2563,7 @@ onBeforeUnmount(() => {
           <input v-model="vodSourceUrl" placeholder="粘贴点播源地址" :disabled="importing" />
           <button type="submit" :disabled="importing">{{ importingKind === 'vod' ? '导入中…' : '导入' }}</button>
           <span class="history-wrap">
-            <button type="button" @click="showVodHistory = !showVodHistory">{{ showVodHistory ? '收起历史' : '历史配置' }}</button>
+            <button type="button" class="src-history-toggle" @click="toggleSourceHistory('vod')">{{ showVodHistory ? '收起历史' : '历史配置' }}</button>
           </span>
           <div v-if="showVodHistory && vodSources.length" class="history-dropdown">
             <span v-for="s in vodSources" :key="'vod-' + s.Ref" class="src-history-item">
@@ -2562,7 +2602,7 @@ onBeforeUnmount(() => {
           <input v-model="liveSourceUrl" placeholder="粘贴直播源地址（M3U/TXT/订阅）" :disabled="importing" />
           <button type="submit" :disabled="importing">{{ importingKind === 'live' ? '导入中…' : '导入' }}</button>
           <span class="history-wrap">
-            <button type="button" @click="showLiveHistory = !showLiveHistory">{{ showLiveHistory ? '收起历史' : '历史配置' }}</button>
+            <button type="button" class="src-history-toggle" @click="toggleSourceHistory('live')">{{ showLiveHistory ? '收起历史' : '历史配置' }}</button>
           </span>
           <div v-if="showLiveHistory && liveSources.length" class="history-dropdown">
             <span v-for="s in liveSources" :key="'live-' + s.Ref" class="src-history-item">
@@ -2587,7 +2627,7 @@ onBeforeUnmount(() => {
         <form class="src-add" @submit.prevent="addInsecureTLSHost">
           <input v-model="insecureTLSInput" placeholder="例如 haiwaikan.com" />
           <button type="submit">添加</button>
-          <button type="button" @click="showTLSHistory = !showTLSHistory">{{ showTLSHistory ? '收起历史' : '豁免历史' }}</button>
+          <button type="button" class="src-history-toggle" @click="toggleSourceHistory('tls')">{{ showTLSHistory ? '收起历史' : '豁免历史' }}</button>
           <div v-if="showTLSHistory && insecureTLSHosts.length" class="history-dropdown">
             <span v-for="host in insecureTLSHosts" :key="'tls-' + host" class="src-history-item">
               <span class="src-ref">{{ host }}</span>
