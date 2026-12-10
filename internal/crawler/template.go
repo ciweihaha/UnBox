@@ -12,17 +12,34 @@ import (
 	"github.com/dop251/goja"
 )
 
-// Rule returns the loaded declaration's rule object.
-func (e *Engine) Rule() (*Rule, error) {
+// Rule 返回已加载声明的 rule 对象。
+//
+// 导出时 goja 的 ExportTo 在遇到 rule 值里的动态对象（如某脚本把 headers/
+// filter 设成运行时对象）会直接 panic（Could not convert *dynamicObject to
+// primitive），而不是返回 error——会把整个进程打崩。这里用 recover 兜底，
+// 并把导出先经 JSON 中转，类型不兼容时让 json/unmarshal 返回可读错误。
+// JSON 中转同时让 FilterMap 等自定义 UnmarshalJSON 生效（filter 的
+// base64(gzip(json)) 字符串形态靠它解码成对象）。
+func (e *Engine) Rule() (rule *Rule, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			rule, err = nil, fmt.Errorf("读取爬虫 rule 失败（rule 值含动态对象）: %v", r)
+		}
+	}()
 	value := e.vm.Get("rule")
 	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
 		return nil, fmt.Errorf("爬虫未定义 rule 对象")
 	}
-	var rule Rule
-	if err := e.vm.ExportTo(value, &rule); err != nil {
+	exported := value.Export()
+	b, err := json.Marshal(exported)
+	if err != nil {
 		return nil, fmt.Errorf("读取爬虫 rule 失败: %w", err)
 	}
-	return &rule, nil
+	var r Rule
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("读取爬虫 rule 失败: %w", err)
+	}
+	return &r, nil
 }
 
 func (e *Engine) VodHome() ([]Vod, error) {
@@ -44,17 +61,25 @@ func (e *Engine) VodHome() ([]Vod, error) {
 		if rule.URL != "" {
 			path = fillURL(rule.URL, "", 1)
 		}
-		html, fetchErr := e.fetchHTMLWithRule(joinURL(rule.Host, path), rule)
-		if fetchErr != nil {
-			return nil, fetchErr
-		}
 		kind := "推荐"
 		if e.inlineRule(kind) == "" {
 			kind = "一级"
 		}
-		return e.extractVods(kind, html, rule)
+		// 推荐/一级就是 js 脚本时不发网络请求，直接把首页 URL 作为 input 交给脚本。
+		if inline := strings.TrimSpace(e.inlineRule(kind)); strings.HasPrefix(inline, "js:") {
+			target := joinURL(rule.Host, path)
+			return e.runJSList(kind, strings.TrimSpace(strings.TrimPrefix(inline, "js:")), map[string]any{
+				"input":  target,
+				"MY_URL": target,
+			})
+		}
+		html, fetchErr := e.fetchHTMLWithRule(joinURL(rule.Host, path), rule)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		return e.extractVods(kind, html, rule, "")
 	}
-	return e.fetchVods(joinURL(rule.Host, path), rule)
+	return e.fetchVods(joinURL(rule.Host, path), rule, "")
 }
 
 // VodClasses returns categories exposed by a FongMi homeContent action or declaration.
@@ -131,26 +156,45 @@ func (e *Engine) VodCategoryExtend(tid string, pg int, extend map[string]string)
 	if err != nil {
 		return nil, noRuleError("分类", "categoryContent/category/categoryVod")
 	}
+	// 一级是 js 脚本时不需要抓页面：脚本自己用 post/fetch 取数据，
+	// 参数从 MY_CATE / MY_PAGE / MY_FL 读取，结果写回 VODS。
+	if inline := strings.TrimSpace(e.inlineRule("一级")); strings.HasPrefix(inline, "js:") {
+		path := ""
+		if rule.URL != "" {
+			path = fillURL(applyFilterTemplateWithSel(rule.URL, tid, rule, extend), tid, pg)
+		}
+		target := joinURL(rule.Host, path)
+		return e.runJSList("一级", strings.TrimSpace(strings.TrimPrefix(inline, "js:")), map[string]any{
+			"input":   target,
+			"MY_URL":  target,
+			"MY_CATE": tid,
+			"MY_PAGE": pg,
+			"MY_FL":   filterExtendValues(extend),
+			"TYPE":    "cate",
+		})
+	}
 	if rule.URL != "" {
 		path := fillURL(applyFilterTemplateWithSel(rule.URL, tid, rule, extend), tid, pg)
 		html, fetchErr := e.fetchHTMLWithRule(joinURL(rule.Host, path), rule)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return e.extractVods("一级", html, rule)
+		return e.extractVods("一级", html, rule, tid)
 	}
 	paths := strings.Split(rule.ClassURL, "&")
-	path := tid
+	catid := tid
 	if n, convErr := parsePositiveIndex(tid); convErr == nil && n >= 0 && n < len(paths) {
-		path = paths[n]
+		catid = paths[n]
 	}
+	path := catid
 	if path == "" {
 		path = "/"
 	}
 	if pg > 1 {
 		path = addPage(path, pg)
 	}
-	return e.fetchVods(joinURL(rule.Host, path), rule)
+	// 前缀用分类 id（不含分页后缀），详情 fyclass 要与列表请求的 cat 一致。
+	return e.fetchVods(joinURL(rule.Host, path), rule, catid)
 }
 
 func (e *Engine) VodSearch(wd string) ([]Vod, error) {
@@ -167,19 +211,32 @@ func (e *Engine) VodSearch(wd string) ([]Vod, error) {
 	if err != nil {
 		return nil, noRuleError("搜索", "searchContent/search/searchVod")
 	}
+	// 搜索是 js 脚本时脚本自己取数：关键字经 KEY 注入，结果写回 VODS。
+	if inline := strings.TrimSpace(e.inlineRule("搜索")); strings.HasPrefix(inline, "js:") {
+		path := fillURL(rule.SearchURL, wd, 1)
+		target := joinURL(rule.Host, path)
+		return e.runJSList("搜索", strings.TrimSpace(strings.TrimPrefix(inline, "js:")), map[string]any{
+			"input":     target,
+			"MY_URL":    target,
+			"KEY":       wd,
+			"MY_PAGE":   1,
+			"TYPE":      "search",
+			"detailUrl": rule.DetailURL,
+		})
+	}
 	if rule.SearchURL != "" && (strings.Contains(rule.SearchURL, "**") || e.inlineRule("搜索") != "") {
 		path := fillURL(rule.SearchURL, wd, 1)
 		html, fetchErr := e.fetchHTMLWithRule(joinURL(rule.Host, path), rule)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return e.extractVods("搜索", html, rule)
+		return e.extractVods("搜索", html, rule, "")
 	}
 	path := strings.ReplaceAll(rule.SearchURL, "{wd}", url.QueryEscape(wd))
 	if !strings.Contains(path, url.QueryEscape(wd)) {
 		path += url.QueryEscape(wd)
 	}
-	return e.fetchVods(joinURL(rule.Host, path), rule)
+	return e.fetchVods(joinURL(rule.Host, path), rule, "")
 }
 
 // VodPlay resolves a script-level playback action into a media URL.
@@ -240,7 +297,7 @@ func (e *Engine) VodDetail(id string) (*Detail, error) {
 	if err != nil {
 		return nil, noRuleError("详情", "detailContent/detail/detailVod")
 	}
-	if rule.DetailURL != "" || e.inlineRule("二级") != "" {
+	if rule.DetailURL != "" || e.inlineRule("二级") != "" || e.detailRuleObject() != nil {
 		fyclass, detailID := splitDetailID(id, rule)
 		path := rule.DetailURL
 		if path == "" {
@@ -258,7 +315,7 @@ func (e *Engine) VodDetail(id string) (*Detail, error) {
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return e.extractDetail(html, rule, id)
+		return e.extractDetail(html, rule, id, target)
 	}
 	path := strings.ReplaceAll(rule.DetailURL, "{id}", url.QueryEscape(id))
 	if !strings.Contains(path, url.QueryEscape(id)) {
@@ -407,7 +464,7 @@ func playURLFromEnvelope(value goja.Value) (string, error) {
 	return "", fmt.Errorf("play 响应 url 为空")
 }
 
-func (e *Engine) fetchVods(target string, rule *Rule) ([]Vod, error) {
+func (e *Engine) fetchVods(target string, rule *Rule, fyclass string) ([]Vod, error) {
 	html, err := e.fetchHTML(target)
 	if err != nil {
 		return nil, err
@@ -427,6 +484,7 @@ func (e *Engine) fetchVods(target string, rule *Rule) ([]Vod, error) {
 		if id == "" {
 			id, _ = item.Find("a").First().Attr("href")
 		}
+		id = prefixClassID(fyclass, rule, id)
 		if name == "" {
 			name = strings.TrimSpace(item.Text())
 		}

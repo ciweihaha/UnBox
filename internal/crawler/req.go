@@ -1,6 +1,7 @@
 package crawler
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,6 +49,8 @@ func (e *Engine) installReq(hc *http.Client) {
 		hc = httpx.NewClient(30 * time.Second)
 	}
 	e.hc = hc
+	// 提前取包级 url.Parse：闭包里局部变量 url 会遮蔽 net/url 包名。
+	parseURL := url.Parse
 	_ = e.vm.Set("req", func(call goja.FunctionCall) goja.Value {
 		rawURL := call.Argument(0).String()
 		url := e.resolveRequestURL(rawURL)
@@ -55,7 +58,13 @@ func (e *Engine) installReq(hc *http.Client) {
 		if !goja.IsUndefined(call.Argument(1)) && !goja.IsNull(call.Argument(1)) {
 			obj := call.Argument(1).ToObject(e.vm)
 			o.Method = valueString(obj.Get("method"))
-			o.Data = valueString(obj.Get("data"))
+			// data/body 可能是字符串，也可能是对象（drpy2 的 post 常传
+			// {data:{params,sql}}）：对象按 JSON 序列化，否则脚本发出去的是
+			// "[object Object]"，SQL 类接口直接失败。
+			o.Data = bodyString(obj.Get("data"))
+			if o.Data == "" {
+				o.Data = bodyString(obj.Get("body"))
+			}
 			if value := obj.Get("timeout"); value != nil && !goja.IsUndefined(value) && !goja.IsNull(value) {
 				o.Timeout = value.ToInteger()
 			}
@@ -86,6 +95,20 @@ func (e *Engine) installReq(hc *http.Client) {
 		}
 		if req.Header.Get("User-Agent") == "" {
 			req.Header.Set("User-Agent", crawlerUA)
+		}
+		// 脚本常用 Host 头做域名伪装（豆瓣 frodo.douban.com 等）。Go 的
+		// http.Request 不认 Header["Host"]，必须写到 req.Host 才会发到线上。
+		if host := req.Header.Get("Host"); host != "" {
+			req.Host = host
+			req.Header.Del("Host")
+		}
+		// drpy2 的 request() 会自动补 Referer=站点根（getHome）：不少站点
+		// 首个请求没有 Referer 会返回指纹校验页/空壳（分享双星等），
+		// 表现为分类列表 0 条。规则/脚本显式设置的 Referer 优先。
+		if req.Header.Get("Referer") == "" {
+			if u, perr := parseURL(url); perr == nil && u.Host != "" {
+				req.Header.Set("Referer", u.Scheme+"://"+u.Host)
+			}
 		}
 		if len(e.cookies) > 0 && req.Header.Get("Cookie") == "" {
 			parts := make([]string, 0, len(e.cookies))
@@ -176,4 +199,19 @@ func valueString(value goja.Value) string {
 		return ""
 	}
 	return value.String()
+}
+
+// bodyString 把请求体选项转成文本：字符串原样，对象/数组按 JSON 序列化。
+func bodyString(value goja.Value) string {
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return ""
+	}
+	if s, ok := value.Export().(string); ok {
+		return s
+	}
+	b, err := json.Marshal(value.Export())
+	if err != nil {
+		return value.String()
+	}
+	return string(b)
 }

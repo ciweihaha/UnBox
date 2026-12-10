@@ -14,10 +14,12 @@ import (
 
 // extractVods interprets a dr_py list rule. Inline json: rules are read from
 // the loaded rule object; HTML selectors remain the fallback for muban rules.
-func (e *Engine) extractVods(kind string, html string, rule *Rule) ([]Vod, error) {
+// fyclass 是当前浏览的分类 id（分类页才有）；drpy2 会把它拼进列表 vod_id，
+// 详情再用首段当 fyclass（见 prefixClassID）。搜索/首页传空串。
+func (e *Engine) extractVods(kind string, html string, rule *Rule, fyclass string) ([]Vod, error) {
 	inline := e.inlineRule(kind)
 	if strings.HasPrefix(strings.TrimSpace(inline), "json:") {
-		return extractJSONVods(html, strings.TrimSpace(inline))
+		return extractJSONVodsClass(html, strings.TrimSpace(inline), fyclass, rule)
 	}
 
 	effective := Rule{}
@@ -25,18 +27,79 @@ func (e *Engine) extractVods(kind string, html string, rule *Rule) ([]Vod, error
 		effective = *rule
 	}
 	applyMubanList(&effective, kind, e.readMuban())
-	return extractHTMLVods(html, &effective), nil
+	return extractHTMLVodsClass(html, &effective, fyclass), nil
+}
+
+// prefixClassID 复刻 drpy2 分类列表的 `分类$链接` id 语义：有 detailUrl 时，
+// 列表 id 首段要带当前分类，详情请求才能填对 fyclass。
+// 搜索/首页不带前缀（drpy2 对应解析路径不拼 MY_CATE）。
+// id 已自带 `分类$`（一级字段写成 cat+id）时不再重复前缀，
+// 否则会变成 `分类$分类$id`，把详情 fyclass 撑错。
+func prefixClassID(fyclass string, rule *Rule, id string) string {
+	if fyclass == "" || id == "" || rule == nil || rule.DetailURL == "" {
+		return id
+	}
+	if strings.Contains(id, "$") {
+		return id
+	}
+	return fyclass + "$" + id
+}
+
+// runJSList 执行 drpy2 的列表 js 规则（一级 / 搜索 / 推荐）。
+// drpy2 用函数内 eval 跑脚本，脚本从 MY_CATE / MY_PAGE / MY_FL / KEY / input
+// 等全局读参数，把结果写进全局 VODS；这里按同样约定注入全局并回读 VODS。
+func (e *Engine) runJSList(kind, script string, vars map[string]any) ([]Vod, error) {
+	_ = e.vm.Set("VODS", goja.Undefined())
+	for key, value := range vars {
+		_ = e.vm.Set(key, e.vm.ToValue(value))
+	}
+	if _, _, err := e.runRuleScript(script); err != nil {
+		return nil, fmt.Errorf("js %s规则执行失败: %w", kind, err)
+	}
+	return vodsFromValue(e.vm.Get("VODS"))
+}
+
+// vodsFromValue 把脚本产出的列表值（VODS）转成 []Vod。
+func vodsFromValue(value goja.Value) ([]Vod, error) {
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return nil, nil
+	}
+	b, err := json.Marshal(value.Export())
+	if err != nil {
+		return nil, fmt.Errorf("js 列表结果导出失败: %w", err)
+	}
+	if strings.TrimSpace(string(b)) == "null" {
+		return nil, nil
+	}
+	var vods []Vod
+	if err := json.Unmarshal(b, &vods); err != nil {
+		return nil, fmt.Errorf("js 列表结果格式错误: %w", err)
+	}
+	return vods, nil
+}
+
+// filterExtendValues 保证 MY_FL 始终是对象：脚本直接读 MY_FL.region，
+// undefined 会抛 "Cannot read property 'region' of undefined"。
+func filterExtendValues(extend map[string]string) map[string]string {
+	if extend == nil {
+		return map[string]string{}
+	}
+	return extend
 }
 
 // extractDetail interprets a dr_py detail rule. Inline json:/js: rules take
-// precedence; declaration/template selectors remain the fallback.
-func (e *Engine) extractDetail(html string, rule *Rule, id string) (*Detail, error) {
+// precedence; object-form 二级（字段选择器 + tabs/lists 脚本）次之；
+// declaration/template selectors remain the fallback.
+func (e *Engine) extractDetail(html string, rule *Rule, id string, target string) (*Detail, error) {
 	inline := strings.TrimSpace(e.inlineRule("二级"))
 	switch {
 	case strings.HasPrefix(inline, "json:"):
 		return extractJSONDetail(html, strings.TrimPrefix(inline, "json:"), id)
 	case strings.HasPrefix(inline, "js:"):
 		return e.extractJSDetail(html, strings.TrimPrefix(inline, "js:"), rule, id)
+	}
+	if obj := e.detailRuleObject(); obj != nil {
+		return e.extractObjectDetail(html, obj, rule, id, target)
 	}
 
 	effective := Rule{}
@@ -58,6 +121,201 @@ func (e *Engine) extractDetail(html string, rule *Rule, id string) (*Detail, err
 	detail.VodArea = firstRule(doc, effective.DetailAreaSelector)
 	detail.VodPlayFrom, detail.VodPlayURL = parsePlay(doc, &effective)
 	return detail, nil
+}
+
+// detailRuleObject 返回对象形态的 rule.二级（FongMi 二级字典），非对象返回 nil。
+// 这类规则把字段选择器与 tabs/lists 脚本放在一个对象里（好趣/分享直播等直播站）。
+func (e *Engine) detailRuleObject() *goja.Object {
+	if e == nil || e.vm == nil {
+		return nil
+	}
+	value := e.vm.Get("rule")
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return nil
+	}
+	ruleObj, ok := value.(*goja.Object)
+	if !ok {
+		return nil
+	}
+	detail := ruleObj.Get("二级")
+	if detail == nil || goja.IsUndefined(detail) || goja.IsNull(detail) {
+		return nil
+	}
+	obj, ok := detail.(*goja.Object)
+	if !ok {
+		return nil
+	}
+	return obj
+}
+
+// extractObjectDetail 执行对象形态的二级规则：
+// 字段选择器（title/img/desc/content，按 `;` 分段取第一段，title 第二段是类型名），
+// tabs/lists 可为 js 脚本：tabs 读全局 TABS（线路名数组），lists 读全局 LISTS
+// （[["标题$地址", ...], ...]），按 drpy2 语义拼成 vod_play_from / vod_play_url。
+func (e *Engine) extractObjectDetail(html string, obj *goja.Object, rule *Rule, id, target string) (*Detail, error) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		return nil, fmt.Errorf("详情页面解析失败: %w", err)
+	}
+	detail := &Detail{Vod: Vod{VodID: flexID(id)}}
+	opt := func(key string) string {
+		v := obj.Get(key)
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			return ""
+		}
+		// 对象/数组不是选择器（这类字段里还可能放 is_json 等标志）。
+		if _, isObject := v.(*goja.Object); isObject {
+			return ""
+		}
+		return strings.TrimSpace(v.String())
+	}
+	firstSel := func(spec string) string {
+		return strings.TrimSpace(strings.Split(spec, ";")[0])
+	}
+	// FongMi 二级字段用 `&&Text` / `&&Html` 取值；evalRule 认的是 `Text()` 形态。
+	normalize := func(sel string) string {
+		parts := strings.Split(sel, "&&")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		last := len(parts) - 1
+		switch parts[last] {
+		case "Text":
+			parts[last] = "Text()"
+		case "Html":
+			parts[last] = "Html()"
+		}
+		return strings.Join(parts, "&&")
+	}
+
+	if spec := opt("title"); spec != "" {
+		parts := strings.Split(spec, ";")
+		detail.VodName = strings.TrimSpace(firstRule(doc, normalize(strings.TrimSpace(parts[0]))))
+		if len(parts) > 1 && strings.TrimSpace(parts[1]) != "" {
+			detail.TypeName = strings.TrimSpace(firstRule(doc, normalize(strings.TrimSpace(parts[1]))))
+		}
+	}
+	if spec := opt("desc"); spec != "" {
+		parts := strings.Split(spec, ";")
+		if len(parts) > 0 {
+			detail.VodRemarks = strings.TrimSpace(firstRule(doc, normalize(strings.TrimSpace(parts[0]))))
+		}
+		if len(parts) > 1 {
+			detail.VodYear = strings.TrimSpace(firstRule(doc, normalize(strings.TrimSpace(parts[1]))))
+		}
+		if len(parts) > 2 {
+			detail.VodArea = strings.TrimSpace(firstRule(doc, normalize(strings.TrimSpace(parts[2]))))
+		}
+	}
+	if spec := opt("content"); spec != "" {
+		detail.VodContent = strings.TrimSpace(firstRule(doc, normalize(firstSel(spec))))
+	}
+	if spec := opt("img"); spec != "" {
+		if pic := strings.TrimSpace(firstRule(doc, normalize(firstSel(spec)))); pic != "" {
+			host := ""
+			if rule != nil {
+				host = rule.Host
+			}
+			detail.VodPic = joinURL(host, pic)
+		}
+	}
+
+	from := []string{"在线播放"}
+	if tabs := opt("tabs"); strings.HasPrefix(tabs, "js:") {
+		list, err := e.runJSValues(strings.TrimPrefix(tabs, "js:"), html, target, "TABS")
+		if err != nil {
+			return nil, fmt.Errorf("二级 tabs 脚本执行失败: %w", err)
+		}
+		if len(list) > 0 {
+			from = list
+		}
+	}
+	detail.VodPlayFrom = strings.Join(from, "$$$")
+
+	if lists := opt("lists"); strings.HasPrefix(lists, "js:") {
+		rows, err := e.runJSLISTS(strings.TrimPrefix(lists, "js:"), html, target)
+		if err != nil {
+			return nil, fmt.Errorf("二级 lists 脚本执行失败: %w", err)
+		}
+		joined := make([]string, 0, len(rows))
+		for _, row := range rows {
+			items := make([]string, 0, len(row))
+			for _, item := range row {
+				// drpy2 只保留 "标题$地址" 两段，多余 $ 截掉。
+				segs := strings.Split(item, "$")
+				if len(segs) > 2 {
+					segs = segs[:2]
+				}
+				items = append(items, strings.Join(segs, "$"))
+			}
+			joined = append(joined, strings.Join(items, "#"))
+		}
+		detail.VodPlayURL = strings.Join(joined, "$$$")
+	}
+	return detail, nil
+}
+
+// runJSValues 执行脚本并把全局 name 读成字符串数组（tabs 线路名）。
+func (e *Engine) runJSValues(script, html, input, name string) ([]string, error) {
+	_ = e.vm.Set("input", input)
+	_ = e.vm.Set("html", html)
+	_ = e.vm.Set(name, goja.Undefined())
+	if _, _, err := e.runRuleScript(script); err != nil {
+		return nil, err
+	}
+	return stringSliceValue(e.vm.Get(name)), nil
+}
+
+// runJSLISTS 执行 lists 脚本并读取全局 LISTS（按线路分组的 "标题$地址"）。
+func (e *Engine) runJSLISTS(script, html, input string) ([][]string, error) {
+	_ = e.vm.Set("input", input)
+	_ = e.vm.Set("html", html)
+	_ = e.vm.Set("play_url", "")
+	_ = e.vm.Set("LISTS", goja.Undefined())
+	if _, _, err := e.runRuleScript(script); err != nil {
+		return nil, err
+	}
+	value := e.vm.Get("LISTS")
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return nil, nil
+	}
+	exported, ok := value.Export().([]any)
+	if !ok {
+		return nil, nil
+	}
+	rows := make([][]string, 0, len(exported))
+	for _, row := range exported {
+		items, ok := row.([]any)
+		if !ok {
+			continue
+		}
+		line := make([]string, 0, len(items))
+		for _, item := range items {
+			if s, ok := item.(string); ok {
+				line = append(line, s)
+			}
+		}
+		rows = append(rows, line)
+	}
+	return rows, nil
+}
+
+// stringSliceValue 把 goja 值转成字符串数组。
+func stringSliceValue(value goja.Value) []string {
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return nil
+	}
+	exported, ok := value.Export().([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(exported))
+	for _, item := range exported {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func extractJSONDetail(raw, rule, id string) (*Detail, error) {
@@ -101,6 +359,9 @@ func (e *Engine) extractJSDetail(html, script string, rule *Rule, id string) (*D
 		return nil, fmt.Errorf("爬虫引擎未初始化")
 	}
 	_ = e.vm.Set("input", html)
+	// orId 是 drpy2 detailParse 注入的「原始 vod_id」（可能带 @@片名@@封面 附加段），
+	// 大量二级脚本用 orId.split("@@") 取值，缺了会 ReferenceError。
+	_ = e.vm.Set("orId", id)
 	vod := e.vm.NewObject()
 	_ = vod.Set("vod_id", id)
 	_ = e.vm.Set("VOD", vod)
@@ -235,7 +496,14 @@ func (e *Engine) inlineRule(kind string) string {
 	return inline.String()
 }
 
+// extractJSONVods 解析 json: 列表规则（无分类上下文，搜索/首页用）。
 func extractJSONVods(raw, rule string) ([]Vod, error) {
+	return extractJSONVodsClass(raw, rule, "", nil)
+}
+
+// extractJSONVodsClass 解析 json: 列表规则；fyclass 为当前分类（分类页非空），
+// 非空且规则有 detailUrl 时给 id 字段拼 `分类$` 前缀（drpy2 语义）。
+func extractJSONVodsClass(raw, rule string, fyclass string, ruleObj *Rule) ([]Vod, error) {
 	parts := strings.Split(strings.TrimSpace(strings.TrimPrefix(rule, "json:")), ";")
 	if len(parts) < 2 || strings.TrimSpace(parts[0]) == "" {
 		return nil, fmt.Errorf("json 列表规则格式错误")
@@ -282,6 +550,7 @@ func extractJSONVods(raw, rule string) ([]Vod, error) {
 			// 详情再按 "$" 拆成 fyclass + 真实 id（见 splitDetailID）。
 			if isJSONIDField(name) {
 				value = evalJSONIDExpr(obj, name)
+				value = prefixClassID(fyclass, ruleObj, value)
 			}
 			setVodField(&vod, field, value)
 		}
@@ -472,6 +741,12 @@ func canonicalVodField(expr string) string {
 }
 
 func extractHTMLVods(html string, rule *Rule) []Vod {
+	return extractHTMLVodsClass(html, rule, "")
+}
+
+// extractHTMLVodsClass 解析 HTML 列表；fyclass 非空且规则有 detailUrl 时，
+// id 同样拼 `分类$` 前缀（drpy2 的 HTML 分类解析也这样做）。
+func extractHTMLVodsClass(html string, rule *Rule, fyclass string) []Vod {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil
@@ -491,6 +766,7 @@ func extractHTMLVods(html string, rule *Rule) []Vod {
 		if id == "" {
 			id, _ = item.Find("a").First().Attr("href")
 		}
+		id = prefixClassID(fyclass, rule, id)
 		if name == "" {
 			name = strings.TrimSpace(item.Text())
 		}
