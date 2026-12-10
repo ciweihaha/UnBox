@@ -26,6 +26,7 @@ import { appendVodItems, hasNextVodPage, nextVodPage, VOD_LIST_PREFETCH_PAGES } 
 import { countLeadingStrong, sortVodSearchResults } from './vodSearchRelevance'
 import { appliedFilter, availableFilterGroups, hasActiveFilter, initialSelections } from './vodFilters'
 import { certErrorHost } from './tlsExempt'
+import { nextSourceHistory, SOURCE_HISTORY_CLOSED, type SourceHistoryKind, type SourceHistoryState } from './sourceHistory'
 import { TOP_NAV_CATEGORIES, topNavKeyForCategory, type TopNavCategory } from './topNav'
 import { CF_VOD_SOURCE_MANUAL, DEFAULT_CF_VOD_DIRECTORY_URL, parseCfVodDirectory, resolveCfVodSources, isValidCfVodURL, vodSourceKindLabel, type CfVodDirectorySource } from './vodSource'
 import { titleBarColourForTheme } from './titleBarTheme'
@@ -158,30 +159,22 @@ const liveSources = ref<SourceRecord[]>([])
 const insecureTLSHosts = ref<string[]>([])
 const insecureTLSInput = ref('')
 const insecureTLSError = ref('')
-const showTLSHistory = ref(false)
+const showTLSHistory = computed(() => sourceHistoryOpen.value === 'tls')
 const vodSourceUrl = ref('')
 const liveSourceUrl = ref('')
-const showVodHistory = ref(false)
-const showLiveHistory = ref(false)
+const sourceHistoryOpen = ref<SourceHistoryState>(SOURCE_HISTORY_CLOSED)
+const showVodHistory = computed(() => sourceHistoryOpen.value === 'vod')
+const showLiveHistory = computed(() => sourceHistoryOpen.value === 'live')
 
 // 设置页三个「历史」下拉共用一套开合：同一时刻只展开一个，点面板/触发按钮
 // 之外的任意位置或按 Esc 全部收起。各管各的会出现多个面板叠在一起、点空白不消失。
-type SourceHistoryKind = 'vod' | 'live' | 'tls'
-function sourceHistoryFlag(kind: SourceHistoryKind) {
-  return kind === 'vod' ? showVodHistory : kind === 'live' ? showLiveHistory : showTLSHistory
-}
 function closeSourceHistory() {
-  showVodHistory.value = false
-  showLiveHistory.value = false
-  showTLSHistory.value = false
+  sourceHistoryOpen.value = SOURCE_HISTORY_CLOSED
 }
 function toggleSourceHistory(kind: SourceHistoryKind) {
-  const target = sourceHistoryFlag(kind)
-  // 先全关再翻转，保证同一时刻只有一个面板展开。
-  closeSourceHistory()
-  target.value = !target.value
+  sourceHistoryOpen.value = nextSourceHistory(sourceHistoryOpen.value, kind)
 }
-const anySourceHistoryOpen = computed(() => showVodHistory.value || showLiveHistory.value || showTLSHistory.value)
+const anySourceHistoryOpen = computed(() => sourceHistoryOpen.value !== SOURCE_HISTORY_CLOSED)
 function onSourceHistoryDocClick(e: MouseEvent) {
   const el = e.target as Element | null
   if (el?.closest('.history-dropdown, .src-history-toggle')) return
@@ -1143,9 +1136,7 @@ async function addInsecureTLSHost() {
     insecureTLSHosts.value = (await ShellService.SetInsecureTLSHost(host, true)) ?? []
     insecureTLSInput.value = ''
     // 添加即展开已豁免列表：用户马上能看到刚加进去的站点，不用再点一次。
-    // 先全关再展开，与三个下拉共享开合保持一致。
-    closeSourceHistory()
-    showTLSHistory.value = true
+    sourceHistoryOpen.value = 'tls'
   } catch (e) {
     insecureTLSError.value = String(e)
   }
