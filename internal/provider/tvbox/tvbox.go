@@ -247,9 +247,11 @@ func parseEpID(id string) (vodID string, si, ei int, err error) {
 }
 
 // originOf 取站点 api 的 scheme://host 作 Referer（防盗链）。
+// 地址无 scheme/host（如相对路径、空串）时拼不出合法 origin，原样返回，
+// 避免 Referer/报错里出现非法的 "://"。
 func originOf(api string) string {
 	u, err := url.Parse(api)
-	if err != nil {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return api
 	}
 	return u.Scheme + "://" + u.Host

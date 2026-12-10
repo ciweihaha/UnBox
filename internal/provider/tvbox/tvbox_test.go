@@ -236,3 +236,20 @@ func TestPlayableAddress(t *testing.T) {
 		}
 	}
 }
+
+// originOf 遇无 scheme/host 的地址（如 push:// 内层是相对路径）不应拼出
+// 非法的 "://"，应原样返回，Referer 与报错里才不会出现 "://"。
+func TestOriginOfFallsBackToRaw(t *testing.T) {
+	cases := map[string]string{
+		"https://api.example.com/vod?ac=list": "https://api.example.com",
+		"http://cdn.example.com:8080/a.m3u8":  "http://cdn.example.com:8080",
+		"play/11982.html":                     "play/11982.html",
+		"//cdn.example.com/a.m3u8":            "//cdn.example.com/a.m3u8",
+		"":                                    "",
+	}
+	for raw, want := range cases {
+		if got := originOf(raw); got != want {
+			t.Errorf("originOf(%q)=%q, want %q", raw, got, want)
+		}
+	}
+}

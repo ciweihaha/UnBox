@@ -308,7 +308,7 @@ func firstNonEmpty(values ...string) string {
 
 func originOf(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return raw
 	}
 	return u.Scheme + "://" + u.Host
