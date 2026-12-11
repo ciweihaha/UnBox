@@ -68,9 +68,7 @@ type Manager struct {
 	mu      sync.Mutex
 	running bool
 	cancel  context.CancelFunc
-	done    chan struct{}
 	server  WhisperServer
-	trans   Transcriber
 	// starting/startDone 把并发 Start 串起来：第一个 Start 在下资源、
 	// 拉服务期间，后来的 Start 等它结束再决定（已在跑就直接成功，
 	// 没起来就自己成为新的启动者），不让两个 Start 各拉一个服务。
@@ -102,9 +100,8 @@ func NewManager(cfg ManagerConfig) *Manager {
 		cfg.WhisperModel = "tiny.en"
 	}
 	return &Manager{
-		cfg:  cfg,
-		buf:  NewWindowBuffer(cfg.WindowSeconds),
-		done: make(chan struct{}),
+		cfg: cfg,
+		buf: NewWindowBuffer(cfg.WindowSeconds),
 	}
 }
 
@@ -194,9 +191,10 @@ func (m *Manager) startInternal(ctx context.Context) error {
 	m.running = true
 	m.cancel = cancel
 	m.server = server
-	m.trans = trans
 	m.mu.Unlock()
-	go m.loop(runCtx)
+	// 把本次运行的识别器快照传进循环：processOne 在 loop 协程里用它，
+	// 下一次 Start 换识别器时不再跟它抢 m.trans（数据竞争）。
+	go m.loop(runCtx, trans)
 	return nil
 }
 
@@ -224,6 +222,9 @@ func (m *Manager) Stop() error {
 		cancel()
 	}
 	m.buf.Clear()
+	// 去重状态也清掉：缓冲已清空，音频连续性断了，重开后同一句话的
+	// 首窗不应再被当成“上一轮的重复”吞掉（见 TestManager_RestartSameLineEmitsAgain）。
+	m.clearTextState()
 	if server != nil {
 		return server.Stop()
 	}
@@ -243,6 +244,11 @@ func (m *Manager) PushAudio(samples []int16) {
 // 新台的字幕从干净状态开始。
 func (m *Manager) Reset() {
 	m.buf.Clear()
+	m.clearTextState()
+}
+
+// clearTextState 清掉去重与上一条文本（Stop/Reset 共用）。
+func (m *Manager) clearTextState() {
 	m.statsMu.Lock()
 	m.lastSource = ""
 	m.lastText = ""
@@ -279,7 +285,8 @@ func (m *Manager) setError(msg string) {
 }
 
 // loop 每 50ms 看一次有没有攒满的窗口，有就串行处理。
-func (m *Manager) loop(ctx context.Context) {
+// trans 是本次运行的识别器快照（启动时确定，循环内不再碰 m.trans）。
+func (m *Manager) loop(ctx context.Context, trans Transcriber) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -287,13 +294,13 @@ func (m *Manager) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.processOne(ctx)
+			m.processOne(ctx, trans)
 		}
 	}
 }
 
 // processOne 处理一个窗口：识别 -> 去噪去重 -> 翻译 -> 推送。
-func (m *Manager) processOne(ctx context.Context) {
+func (m *Manager) processOne(ctx context.Context, trans Transcriber) {
 	// 掉队追赶：只留最新一窗，旧窗直接丢（记数），不让字幕越落越远。
 	for m.buf.PendingWindows() > 1 {
 		m.buf.DropOldest()
@@ -307,7 +314,7 @@ func (m *Manager) processOne(ctx context.Context) {
 	}
 	wav := EncodeWAV(samples)
 	asrStart := time.Now()
-	text, err := m.trans.Transcribe(ctx, wav)
+	text, err := trans.Transcribe(ctx, wav)
 	asrDur := time.Since(asrStart)
 	if err != nil {
 		log.Printf("直播字幕识别失败: %v", err)

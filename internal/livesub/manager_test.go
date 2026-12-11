@@ -400,3 +400,81 @@ func TestManager_CleanText(t *testing.T) {
 		}
 	}
 }
+
+// TestManager_RestartWhileTranscribing 审查（第 24 轮）：
+// processOne 在 loop 协程里直接读 m.trans，startInternal 在 Start 协程里
+// 写 m.trans，读写不在同一把锁下保护；停播瞬间重开（切台/开关字幕）时
+// 两边可能同时碰 m.trans，是数据竞争。重启后新一轮也应正常出字幕。
+func TestManager_RestartWhileTranscribing(t *testing.T) {
+	tr := &fakeTranscriber{text: "restart line", delay: 120 * time.Millisecond}
+	m, srv, emitted := newTestManager(t, tr, &fakeTranslator{})
+	if err := m.Start(t.Context()); err != nil {
+		t.Fatalf("启动失败: %v", err)
+	}
+	// 持续推音频，让 processOne 几乎一直在读 m.trans 做识别。
+	stopPush := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stopPush:
+				return
+			default:
+				m.PushAudio(make([]int16, SampleRate))
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	}()
+	// 反复停/开，放大“读 m.trans”与“写 m.trans”撞上的窗口。
+	for i := 0; i < 40; i++ {
+		if err := m.Stop(); err != nil {
+			t.Fatalf("第 %d 次停止失败: %v", i, err)
+		}
+		if err := m.Start(t.Context()); err != nil {
+			t.Fatalf("第 %d 次重启失败: %v", i, err)
+		}
+	}
+	close(stopPush)
+	if !m.Running() {
+		t.Fatal("反复重启后管线应在跑")
+	}
+	// 换一句新文本再推：停播会清掉去重状态（见 Stop），新开后首窗不应被
+	// 当成“上一轮的重复”吞掉。
+	tr.mu.Lock()
+	tr.text = "after restart"
+	tr.mu.Unlock()
+	m.PushAudio(make([]int16, SampleRate))
+	if !waitEmitted(t, emitted, 1) {
+		t.Fatal("重启后推音频应正常出字幕")
+	}
+	if got := emitted.get(emitted.len() - 1).Text; got != "中文：after restart" {
+		t.Fatalf("重启后字幕 = %q，想得到 中文：after restart", got)
+	}
+	if got := srv.startCount(); got < 40 {
+		t.Fatalf("服务拉起次数 = %d，应至少 40 次", got)
+	}
+}
+
+// TestManager_RestartSameLineEmitsAgain 审查（第 24 轮）：
+// Stop 只清了音频缓冲，没清去重状态 lastSource；重开后同一句话的首窗
+// 会被当成“上一轮的重复”吞掉——用户开关一次字幕，正说的那句就丢了。
+func TestManager_RestartSameLineEmitsAgain(t *testing.T) {
+	tr := &fakeTranscriber{text: "same line"}
+	m, _, emitted := newTestManager(t, tr, &fakeTranslator{})
+	if err := m.Start(t.Context()); err != nil {
+		t.Fatalf("启动失败: %v", err)
+	}
+	m.PushAudio(make([]int16, SampleRate))
+	if !waitEmitted(t, emitted, 1) {
+		t.Fatal("首轮应出 1 条字幕")
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatalf("停止失败: %v", err)
+	}
+	if err := m.Start(t.Context()); err != nil {
+		t.Fatalf("重启失败: %v", err)
+	}
+	m.PushAudio(make([]int16, SampleRate))
+	if !waitEmitted(t, emitted, 2) {
+		t.Fatalf("重启后同一句话应再出 1 条字幕，实际只出了 %d 条", emitted.len())
+	}
+}
