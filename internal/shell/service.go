@@ -2057,8 +2057,16 @@ func (s *ShellService) PlayVod(site, epID string) error {
 	if err != nil {
 		return err
 	}
-	st, err := pv.Resolve(context.Background(), epID)
+	// 解析剧集也要有整体上限：与 prepareVod/PreloadVod 同款处理，
+	// 规则脚本死循环时没有上限会一直不返回，点播一直播不出来
+	// （无报错、无重试）。
+	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), vodDetailTimeout)
+	defer cancelResolve()
+	st, err := pv.Resolve(resolveCtx, epID)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || resolveCtx.Err() == context.DeadlineExceeded {
+			return errors.New("解析点播剧集超时：源站响应过慢，请重试或更换站点")
+		}
 		return err
 	}
 	if err := s.player.Load(context.Background(), st); err != nil {
