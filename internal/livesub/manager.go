@@ -71,6 +71,14 @@ type Manager struct {
 	done    chan struct{}
 	server  WhisperServer
 	trans   Transcriber
+	// starting/startDone 把并发 Start 串起来：第一个 Start 在下资源、
+	// 拉服务期间，后来的 Start 等它结束再决定（已在跑就直接成功，
+	// 没起来就自己成为新的启动者），不让两个 Start 各拉一个服务。
+	starting  bool
+	startDone chan struct{}
+	// stopPending 是 Start 进行中收到的停止请求：Start 完成时立刻
+	// 停掉刚拉起的服务，不进运行态（关了又自己跑起来是旧 bug）。
+	stopPending bool
 
 	statsMu       sync.Mutex
 	processed     int
@@ -108,14 +116,45 @@ func (m *Manager) Running() bool {
 }
 
 // Start 拉起 whisper-server 并开始处理音频窗口；重复启动直接成功。
+// 并发 Start 只拉起一次服务：后来的等进行中的启动结束再决定。
 func (m *Manager) Start(ctx context.Context) error {
-	m.mu.Lock()
-	if m.running {
+	for {
+		m.mu.Lock()
+		if m.running {
+			m.mu.Unlock()
+			return nil
+		}
+		if m.starting {
+			done := m.startDone
+			m.mu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		m.starting = true
+		m.startDone = make(chan struct{})
 		m.mu.Unlock()
-		return nil
+		break
 	}
+	err := m.startInternal(ctx)
+	m.mu.Lock()
+	m.starting = false
+	if err != nil {
+		// 这次启动失败了：启动期间收到的停止请求随之作废，
+		// 下一次 Start 不应被它误停。
+		m.stopPending = false
+	}
+	close(m.startDone)
 	m.mu.Unlock()
+	return err
+}
 
+// startInternal 做一次真正的启动：下资源 -> 拉服务 -> 进入运行态。
+// 启动期间收到 Stop（stopPending）时不进运行态，立刻停掉刚拉起的服务。
+func (m *Manager) startInternal(ctx context.Context) error {
 	ensure := m.cfg.EnsureAssets
 	if ensure == nil {
 		ensure = EnsureAssets
@@ -145,6 +184,13 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	m.mu.Lock()
+	if m.stopPending {
+		m.stopPending = false
+		m.mu.Unlock()
+		cancel()
+		_ = server.Stop()
+		return nil
+	}
 	m.running = true
 	m.cancel = cancel
 	m.server = server
@@ -155,8 +201,15 @@ func (m *Manager) Start(ctx context.Context) error {
 }
 
 // Stop 停掉管线与 whisper-server；未启动时直接成功。
+// Start 还在进行时只记下停止请求，不阻塞等下载：Start 完成时
+// 立刻停掉刚拉起的服务（见 startInternal）。
 func (m *Manager) Stop() error {
 	m.mu.Lock()
+	if m.starting {
+		m.stopPending = true
+		m.mu.Unlock()
+		return nil
+	}
 	if !m.running {
 		m.mu.Unlock()
 		return nil

@@ -57,11 +57,14 @@ type fakeServer struct {
 	mu      sync.Mutex
 	started bool
 	stopped bool
+	starts  int
+	stops   int
 }
 
 func (f *fakeServer) Start(ctx context.Context, binPath, modelPath string) (string, error) {
 	f.mu.Lock()
 	f.started = true
+	f.starts++
 	f.mu.Unlock()
 	return "http://127.0.0.1:17880", nil
 }
@@ -69,8 +72,21 @@ func (f *fakeServer) Start(ctx context.Context, binPath, modelPath string) (stri
 func (f *fakeServer) Stop() error {
 	f.mu.Lock()
 	f.stopped = true
+	f.stops++
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeServer) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts
+}
+
+func (f *fakeServer) stopCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stops
 }
 
 // emittedSubtitles 是测试用的字幕收集器（带锁）。
@@ -279,6 +295,94 @@ func TestManager_StartTwiceIsNoop(t *testing.T) {
 	defer m.Stop()
 	if err := m.Start(t.Context()); err != nil {
 		t.Fatalf("重复启动应直接成功: %v", err)
+	}
+}
+
+// TestManager_ConcurrentStartStartsServerOnce 审查（第 23 轮）：
+// 并发 Start 时只应拉起一次 whisper-server、只跑一条处理循环。
+// 旧实现先查 running 再放锁去下资源，十个并发 Start 全都通过检查，
+// 各自拉起服务、各自起循环，旧服务泄漏且字幕重复处理。
+func TestManager_ConcurrentStartStartsServerOnce(t *testing.T) {
+	srv := &fakeServer{}
+	m := NewManager(ManagerConfig{
+		WindowSeconds: 1,
+		WhisperModel:  "base.en",
+		DataDir:       t.TempDir(),
+		Transcriber:   &fakeTranscriber{text: "hi"},
+		Translator:    &fakeTranslator{},
+		Server:        srv,
+		EnsureAssets: func(ctx context.Context, dir, model string, p ProgressFunc) (string, string, error) {
+			time.Sleep(50 * time.Millisecond) // 放大“检查-启动”之间的窗口
+			return "/fake/whisper-server", "/fake/ggml-base.en.bin", nil
+		},
+		Emit: func(text string, latency time.Duration) {},
+	})
+	defer m.Stop()
+
+	const n = 10
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = m.Start(t.Context())
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("第 %d 个 Start 应成功: %v", i, err)
+		}
+	}
+	if got := srv.startCount(); got != 1 {
+		t.Fatalf("并发 Start 只应拉起 1 次服务，实际 %d 次", got)
+	}
+	if !m.Running() {
+		t.Fatal("并发 Start 后管线应在跑")
+	}
+}
+
+// TestManager_StopDuringStart 审查（第 23 轮）：
+// Start 还在下资源时用户关字幕，Start 完成后管线不应留在运行态，
+// 刚拉起的服务要立刻停掉，不能“关了又自己跑起来”。
+func TestManager_StopDuringStart(t *testing.T) {
+	release := make(chan struct{})
+	srv := &fakeServer{}
+	m := NewManager(ManagerConfig{
+		WindowSeconds: 1,
+		WhisperModel:  "base.en",
+		DataDir:       t.TempDir(),
+		Transcriber:   &fakeTranscriber{text: "hi"},
+		Translator:    &fakeTranslator{},
+		Server:        srv,
+		EnsureAssets: func(ctx context.Context, dir, model string, p ProgressFunc) (string, string, error) {
+			<-release // 等测试放行，模拟下载中的 Start
+			return "/fake/whisper-server", "/fake/ggml-base.en.bin", nil
+		},
+		Emit: func(text string, latency time.Duration) {},
+	})
+
+	startErr := make(chan error, 1)
+	go func() { startErr <- m.Start(t.Context()) }()
+	time.Sleep(100 * time.Millisecond) // 确保 Start 已进入 EnsureAssets
+	if err := m.Stop(); err != nil {
+		t.Fatalf("启动中 Stop 应成功: %v", err)
+	}
+	close(release)
+	select {
+	case err := <-startErr:
+		if err != nil {
+			t.Fatalf("Start 不应报错: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Start 未在 3 秒内返回")
+	}
+	if m.Running() {
+		t.Fatal("启动中点了关，完成后管线不应在跑")
+	}
+	if got := srv.stopCount(); got != 1 {
+		t.Fatalf("刚拉起的服务应停掉 1 次，实际 %d 次", got)
 	}
 }
 
