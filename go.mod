@@ -7,7 +7,7 @@ go 1.27.4
 
 require (
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/dop251/goja v0.0.0-20261211211448-69b1258aead8
+	github.com/dop251/goja v0.0.0-20261212145316-e10bf119a750
 	github.com/wailsapp/wails/v3 v3.1.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
