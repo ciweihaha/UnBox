@@ -121,6 +121,10 @@ func (s *ShellService) SetCfVodDirectoryURL(rawURL string) error {
 // 只拉一份小配置、数支持格式的站点数，5 秒够了；超时按未知处理（保留）。
 const cfVodDirectoryValidateTimeout = 5 * time.Second
 
+// maxCfVodDirectoryBytes 是目录正文上限：目录只是名字+地址清单，
+// 4MB 绰绰有余；地址可由用户改、服务端不可信，不能无限读进内存。
+const maxCfVodDirectoryBytes = 4 << 20
+
 // FetchCfVodDirectory 从目录地址拉取点播源清单：接受 {"sources": [...]}
 // 或裸数组；只要带名字和 http(s) 地址的项，去重（按地址），其余丢弃。
 // 每条源顺手验证一次（并行）：能拉到、解析出 0 个支持格式站点的源
@@ -142,9 +146,12 @@ func (s *ShellService) FetchCfVodDirectory() ([]CfVodDirectorySource, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.New("点播源目录拉取失败：HTTP " + strconv.Itoa(resp.StatusCode))
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCfVodDirectoryBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxCfVodDirectoryBytes {
+		return nil, errors.New("点播源目录超过 " + strconv.Itoa(maxCfVodDirectoryBytes) + " 字节限制")
 	}
 	list, err := parseCfVodDirectory(body)
 	if err != nil {

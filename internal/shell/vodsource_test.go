@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -285,5 +286,20 @@ func TestFetchCfVodDirectoryErrors(t *testing.T) {
 	}
 	if _, err := svc.FetchCfVodDirectory(); err == nil {
 		t.Fatal("非法 JSON 应该返回错误，不能静默当成空目录")
+	}
+}
+
+// TestFetchCfVodDirectoryRejectsOversized：目录地址可由用户改、服务端不可信，
+// 正文必须有上限，不能无限读进内存（与 config 拉取的上限口径一致）。
+func TestFetchCfVodDirectoryRejectsOversized(t *testing.T) {
+	dir := newVodBodyServer(t, strings.Repeat(" ", (4<<20)+1))
+	t.Cleanup(dir.Close)
+	svc := newTestService(t)
+	if err := svc.SetCfVodDirectoryURL(dir.URL + "/sources.json"); err != nil {
+		t.Fatalf("SetCfVodDirectoryURL: %v", err)
+	}
+	_, err := svc.FetchCfVodDirectory()
+	if err == nil || !strings.Contains(err.Error(), "超过") {
+		t.Fatalf("超限目录应报大小错误，got %v", err)
 	}
 }
