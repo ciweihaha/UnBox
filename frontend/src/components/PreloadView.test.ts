@@ -38,6 +38,8 @@ describe('PreloadView', () => {
     expect((video.element as HTMLVideoElement).muted).toBe(true)
     // 预载元素不得带播放控件，也不能接管当前播放。
     expect(video.attributes('controls')).toBeUndefined()
+    // 隐藏预载元素不进无障碍树，免得读屏/UIA 里多出一个无名媒体元素。
+    expect(video.attributes('aria-hidden')).toBe('true')
   })
 
   it('把 canplay / error 转换成 ready / error 事件', async () => {

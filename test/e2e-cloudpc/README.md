@@ -8,6 +8,9 @@
 - `UnBox.Uia.ps1` — UIA 助手（找窗口/元素、InvokePattern 点按、滚轮、截图、取像素）。
 - `UnBox.E2E.ps1` — 主脚本：v0.9.16 的 17 项 + 本轮修复 + 隐藏 bug 探查
   （反复切台、空搜索、坏源报错、长时间播放、悄悄退出监视）。
+- `Detail-Retest.ps1` / `Live-Retest.ps1` / `Source-Retest.ps1` — 发版前复测三项
+  （详情+点播播放 / 直播 CCTV综合+CCTV体育 / 设置页源管理只读核查），慢网络长等待版。
+  点卡片按面积最大候选选（跳过同名历史搜索 chip）；频道行名是「CCTV综合」「CCTV体育」。
 
 ## 在云电脑上跑
 

@@ -768,7 +768,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="playback-view" :class="{ 'controls-visible': controlsVisible }" tabindex="0"
     @mousemove="showControls" @mouseleave="scheduleHideControls" @keydown="onKeydown">
-    <video v-if="plan?.Backend === 'web'" ref="video" playsinline preload="metadata"
+    <video v-if="plan?.Backend === 'web'" ref="video" playsinline preload="metadata" aria-label="视频播放器"
       @timeupdate="onTimeUpdate" @loadedmetadata="onLoadedMetadata"
       @playing="onPlay"
       @pause="onPause"

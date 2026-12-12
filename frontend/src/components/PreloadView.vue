@@ -71,6 +71,8 @@ function onError() {
     v-if="plan?.Backend === 'web' && plan?.URL"
     ref="video"
     class="preload-video"
+    aria-hidden="true"
+    tabindex="-1"
     muted
     playsinline
     preload="auto"

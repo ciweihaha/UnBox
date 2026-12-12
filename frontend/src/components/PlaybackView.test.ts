@@ -142,6 +142,11 @@ describe('PlaybackView', () => {
     expect(instances.hls[0].loadSource).toHaveBeenCalledWith('/x.m3u8')
   })
 
+  it('video 元素带无障碍名，不让 WebView2 默认报“无法播放媒体。”', async () => {
+    const wrapper = await mountView()
+    expect(wrapper.find('video').attributes('aria-label')).toBe('视频播放器')
+  })
+
   it('ignores non-fatal hls errors', async () => {
     const wrapper = await mountView()
     const hls = instances.hls[0]

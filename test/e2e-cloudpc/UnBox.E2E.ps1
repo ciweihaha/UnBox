@@ -77,7 +77,23 @@ function Go-Mode {
 
 function Get-WindowRect { return (Get-ElementRect $script:Win) }
 
-# Search-Vod 在搜索页搜片名、点进第一个同名结果：输入必须用剪贴板粘贴
+# Pick-Card 在同名候选里挑面积最大的（海报卡片）；高 <40 的小按钮是历史
+# 搜索 chip，跳过。按名字取第一个会先命中 chip 或标题文本，点空/点错。
+function Pick-Card {
+  param([string]$Query)
+  $best = $null; $bestArea = -1
+  foreach ($c in (Find-Elements -Root $script:Win -NameLike "*$Query*")) {
+    try {
+      $r = $c.Current.BoundingRectangle
+      if ($c.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $r.Height -lt 40) { continue }
+      $area = $r.Width * $r.Height
+      if ($area -gt $bestArea) { $bestArea = $area; $best = $c }
+    } catch { continue }
+  }
+  return $best
+}
+
+# Search-Vod 在搜索页搜片名、点进面积最大的同名结果卡片：输入必须用剪贴板粘贴
 #（SetValue 不触发 Vue v-model，搜不到）；搜全网最多等 30 秒。
 # 搜不到结果或没出结果时重导航再试一次（导航点击偶尔 miss）。
 function Search-Vod {
@@ -100,14 +116,7 @@ function Search-Vod {
     $card = $null
     $cardEnd = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $cardEnd -and -not $card) {
-      $cands = Find-Elements -Root $script:Win -NameLike "*$Query*"
-      foreach ($c in $cands) {
-        try {
-          $r = $c.Current.BoundingRectangle
-          if ($c.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $r.Height -lt 40) { continue }
-          $card = $c; break
-        } catch { continue }
-      }
+      $card = Pick-Card $Query
       if (-not $card) {
         if (Find-Element -Root $script:Win -Name '暂无搜索结果') { break }
         Start-Sleep -Seconds 2
@@ -125,14 +134,7 @@ function Search-Vod {
         Start-Sleep -Seconds 2
       }
       # 稳定后卡片可能已被重渲染，重新取一张再点（旧元素句柄可能失效）。
-      $card = $null
-      foreach ($c in (Find-Elements -Root $script:Win -NameLike "*$Query*")) {
-        try {
-          $r = $c.Current.BoundingRectangle
-          if ($c.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $r.Height -lt 40) { continue }
-          $card = $c; break
-        } catch { continue }
-      }
+      $card = Pick-Card $Query
       if ($card) { Invoke-ElementOrAncestor $card | Out-Null }
       # 等详情打开：详情要调聚合接口，冷启动几秒才出来，别只睡 4 秒就判。
       $opened = Wait-For {
@@ -142,14 +144,7 @@ function Search-Vod {
       } -Seconds 30
       if ($opened) { $script:SearchDiag = ''; return $true }
       # 没开：再点一次（第一次点的卡片可能在点击后被重渲染替换）。
-      $card2 = $null
-      foreach ($c in (Find-Elements -Root $script:Win -NameLike "*$Query*")) {
-        try {
-          $r = $c.Current.BoundingRectangle
-          if ($c.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $r.Height -lt 40) { continue }
-          $card2 = $c; break
-        } catch { continue }
-      }
+      $card2 = Pick-Card $Query
       if ($card2) {
         Invoke-ElementOrAncestor $card2 | Out-Null
         $opened = Wait-For {
