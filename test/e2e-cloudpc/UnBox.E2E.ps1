@@ -185,7 +185,7 @@ function Get-DirectLiveProbe {
   # 里报 HTTP 41x，沙箱直探同一地址却是 200——须在出事的机器上当场验）。
   param([string]$ChannelName)
   try {
-    $m3u = (Invoke-WebRequest -Uri 'https://live.ciweihaha.win/live.m3u' -UseBasicParsing -TimeoutSec 15).Content
+    $m3u = (Invoke-WebRequest -Uri 'https://live.ciweihaha.dpdns.org/live.m3u' -UseBasicParsing -TimeoutSec 15).Content
     $lines = $m3u -split "`n"
     $url = ''
     for ($i = 0; $i -lt $lines.Count; $i++) {

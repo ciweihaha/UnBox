@@ -16,9 +16,9 @@ describe('vod source helpers', () => {
   })
 
   it('CF 地址只接受 http(s)', () => {
-    expect(isValidCfVodURL('https://live.ciweihaha.win/vod.json')).toBe(true)
+    expect(isValidCfVodURL('https://live.ciweihaha.dpdns.org/vod.json')).toBe(true)
     expect(isValidCfVodURL('http://127.0.0.1:8080/vod.json')).toBe(true)
-    expect(isValidCfVodURL('  https://ysp.ciweihaha.win/agg  ')).toBe(true)
+    expect(isValidCfVodURL('  https://ysp.ciweihaha.dpdns.org/agg  ')).toBe(true)
     expect(isValidCfVodURL('')).toBe(false)
     expect(isValidCfVodURL('/tmp/vod.json')).toBe(false)
     expect(isValidCfVodURL('file:///tmp/vod.json')).toBe(false)
@@ -32,15 +32,15 @@ describe('点播源目录解析', () => {
     expect(
       parseCfVodDirectory({
         sources: [
-          { name: '聚合万能源（44站合一·支持4K）', url: 'https://live.ciweihaha.win/vod.json' },
-          { name: 'OrionTV 聚合（38站）', url: 'https://ysp.ciweihaha.win/agg' },
-          { name: '亚洲点播', url: 'https://ysp.ciweihaha.win/oktv-asia.json' },
+          { name: '聚合万能源（44站合一·支持4K）', url: 'https://live.ciweihaha.dpdns.org/vod.json' },
+          { name: 'OrionTV 聚合（38站）', url: 'https://ysp.ciweihaha.dpdns.org/agg' },
+          { name: '亚洲点播', url: 'https://ysp.ciweihaha.dpdns.org/oktv-asia.json' },
         ],
       }),
     ).toEqual([
-      { name: '聚合万能源（44站合一·支持4K）', url: 'https://live.ciweihaha.win/vod.json' },
-      { name: 'OrionTV 聚合（38站）', url: 'https://ysp.ciweihaha.win/agg' },
-      { name: '亚洲点播', url: 'https://ysp.ciweihaha.win/oktv-asia.json' },
+      { name: '聚合万能源（44站合一·支持4K）', url: 'https://live.ciweihaha.dpdns.org/vod.json' },
+      { name: 'OrionTV 聚合（38站）', url: 'https://ysp.ciweihaha.dpdns.org/agg' },
+      { name: '亚洲点播', url: 'https://ysp.ciweihaha.dpdns.org/oktv-asia.json' },
     ])
   })
 
@@ -84,9 +84,9 @@ describe('点播源目录解析', () => {
   it('目录和当前地址都没有时用内置默认源', () => {
     expect(resolveCfVodSources([], '')).toEqual(DEFAULT_CF_VOD_SOURCES)
     expect(DEFAULT_CF_VOD_SOURCES.map((s) => s.url)).toEqual([
-      'https://live.ciweihaha.win/vod.json',
-      'https://ysp.ciweihaha.win/agg',
-      'https://ysp.ciweihaha.win/oktv-asia.json',
+      'https://live.ciweihaha.dpdns.org/vod.json',
+      'https://ysp.ciweihaha.dpdns.org/agg',
+      'https://ysp.ciweihaha.dpdns.org/oktv-asia.json',
     ])
   })
 

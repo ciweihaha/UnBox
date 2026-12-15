@@ -33,16 +33,16 @@ export interface CfVodDirectorySource {
 }
 
 /** 默认点播源目录地址：用户在 Cloudflare 上维护的源清单。 */
-export const DEFAULT_CF_VOD_DIRECTORY_URL = 'https://live.ciweihaha.win/vod-sources.json'
+export const DEFAULT_CF_VOD_DIRECTORY_URL = 'https://live.ciweihaha.dpdns.org/vod-sources.json'
 
 /**
  * 目录拉不到时（没网、地址不对、文件还没挂上）的内置源：
  * 就是目录文件里会列的那几个，先顶着用（名字与目录文件一致）。
  */
 export const DEFAULT_CF_VOD_SOURCES: CfVodDirectorySource[] = [
-  { name: '聚合万能源（44站合一·支持4K）', url: 'https://live.ciweihaha.win/vod.json' },
-  { name: 'OrionTV 聚合（38站）', url: 'https://ysp.ciweihaha.win/agg' },
-  { name: '亚洲点播', url: 'https://ysp.ciweihaha.win/oktv-asia.json' },
+  { name: '聚合万能源（44站合一·支持4K）', url: 'https://live.ciweihaha.dpdns.org/vod.json' },
+  { name: 'OrionTV 聚合（38站）', url: 'https://ysp.ciweihaha.dpdns.org/agg' },
+  { name: '亚洲点播', url: 'https://ysp.ciweihaha.dpdns.org/oktv-asia.json' },
 ]
 
 /** 下拉框里“手动输入”那一项的值（不是真实地址）。 */

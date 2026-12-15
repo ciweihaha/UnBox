@@ -2571,11 +2571,11 @@ onBeforeUnmount(() => {
           <button type="button" :disabled="importing" @click="refreshCfVodSource">刷新源</button>
         </div>
         <div v-if="cfVodSourceChoice === CF_VOD_SOURCE_MANUAL" class="src-add">
-          <label>手动填地址 <input v-model="cfVodUrl" type="text" placeholder="https://live.ciweihaha.win/vod.json" :disabled="importing" /></label>
+          <label>手动填地址 <input v-model="cfVodUrl" type="text" placeholder="https://live.ciweihaha.dpdns.org/vod.json" :disabled="importing" /></label>
           <button type="button" :disabled="importing || !isValidCfVodURL(cfVodUrl)" @click="saveCfVodUrl">保存并拉取</button>
         </div>
         <div class="src-add">
-          <label>点播源目录地址 <input v-model="cfVodDirectoryUrl" type="text" placeholder="https://live.ciweihaha.win/vod-sources.json" :disabled="importing" /></label>
+          <label>点播源目录地址 <input v-model="cfVodDirectoryUrl" type="text" placeholder="https://live.ciweihaha.dpdns.org/vod-sources.json" :disabled="importing" /></label>
           <button type="button" :disabled="importing || !isValidCfVodURL(cfVodDirectoryUrl)" @click="saveCfVodDirectoryUrl">保存目录地址</button>
         </div>
         <p class="home-empty">下拉框里的源从目录地址自动拉取，有新增的源就自动出现；选了就直接拉取，不用改本地文件。目录拉不到时用内置的几个源，也能手动填地址。</p>

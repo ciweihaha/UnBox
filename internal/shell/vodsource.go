@@ -1,13 +1,13 @@
 // Package shell 的点播源来源切换：本地读取与 Cloudflare 在线拉取并列。
 //
 // 本地源是现有的导入路径（文件/订阅地址）；Cloudflare 源是另外一个入口：
-// 用户在设置页填一个 CF 地址（如 https://live.ciweihaha.win/vod.json，
+// 用户在设置页填一个 CF 地址（如 https://live.ciweihaha.dpdns.org/vod.json，
 // TVBox 格式点播配置），UnBox 按需从该地址拉取并解析（走已有的
 // ImportVodSource/TVBox 解析），不用每次改本地文件。两种来源都能用、能切换，
 // 切换时重新拉取一次；启动时只恢复快照、不自动联网（与 RestoreSubscription 一致）。
 //
 // v0.9.16 起 CF 源改成下拉框：选项从点播源目录地址拉取
-// （默认 https://live.ciweihaha.win/vod-sources.json，见 DefaultCfVodDirectoryURL），
+// （默认 https://live.ciweihaha.dpdns.org/vod-sources.json，见 DefaultCfVodDirectoryURL），
 // 目录里有新增的源就自动出现；目录拉不到时用内置默认源顶着，也能手动填地址。
 package shell
 
@@ -37,7 +37,15 @@ const (
 // DefaultCfVodDirectoryURL 是点播源目录的默认地址：用户在 Cloudflare 上
 // 维护的源清单（名字 + 地址），下拉框的选项从这里自动拉取。
 // 目录文件还没挂上时拉取会 404，前端用内置默认源顶着、不报错。
-const DefaultCfVodDirectoryURL = "https://live.ciweihaha.win/vod-sources.json"
+const DefaultCfVodDirectoryURL = "https://live.ciweihaha.dpdns.org/vod-sources.json"
+
+// migrateLegacyDomain 域名迁移（2026-12-15）：已存地址若在已过期的
+// 旧域名 ciweihaha.win 下，读出时改写到新域名 ciweihaha.dpdns.org，
+// 子域名与路径不变；用户自己的其他地址原样返回。
+func migrateLegacyDomain(rawURL string) string {
+	rawURL = strings.ReplaceAll(rawURL, ".ciweihaha.win", ".ciweihaha.dpdns.org")
+	return strings.ReplaceAll(rawURL, "//ciweihaha.win", "//ciweihaha.dpdns.org")
+}
 
 // 点播源在 store.kv 里的键。
 const (
@@ -79,10 +87,10 @@ func (s *ShellService) GetVodSourceStatus() VodSourceStatus {
 			st.LocalRef = v
 		}
 		if v, ok, err := s.store.GetKV(vodCFURLKey); err == nil && ok {
-			st.CloudflareURL = v
+			st.CloudflareURL = migrateLegacyDomain(v)
 		}
 		if v, ok, err := s.store.GetKV(vodCFDirectoryURLKey); err == nil && ok {
-			st.DirectoryURL = v
+			st.DirectoryURL = migrateLegacyDomain(v)
 		}
 		if v, ok, err := s.store.GetKV(vodCFUpdatedAtKey); err == nil && ok {
 			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
@@ -100,7 +108,7 @@ func (s *ShellService) GetVodSourceStatus() VodSourceStatus {
 func (s *ShellService) GetCfVodDirectoryURL() string {
 	if s.store != nil {
 		if v, ok, err := s.store.GetKV(vodCFDirectoryURLKey); err == nil && ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
+			return migrateLegacyDomain(strings.TrimSpace(v))
 		}
 	}
 	return DefaultCfVodDirectoryURL

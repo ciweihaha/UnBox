@@ -361,7 +361,7 @@ describe('Cloudflare 点播源下拉框契约', () => {
     expect(app).not.toMatch(/Cloudflare 点播源 <input/)
   })
 
-  it('目录地址默认 live.ciweihaha.win/vod-sources.json，可改、可刷新', () => {
+  it('目录地址默认 live.ciweihaha.dpdns.org/vod-sources.json，可改、可刷新', () => {
     expect(app).toContain('cfVodDirectoryUrl')
     expect(app).toMatch(/cfVodDirectoryUrl[\s\S]*?DEFAULT_CF_VOD_DIRECTORY_URL/)
     expect(app).toContain('refreshCfVodDirectory')

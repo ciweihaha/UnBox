@@ -102,7 +102,7 @@ func TestProxyForRequestSystemFallback(t *testing.T) {
 		return sysProxy, nil
 	}
 
-	req, _ := http.NewRequest(http.MethodGet, "https://live.ciweihaha.win/vod.json", nil)
+	req, _ := http.NewRequest(http.MethodGet, "https://live.ciweihaha.dpdns.org/vod.json", nil)
 	got, err := ProxyForRequest(req)
 	if err != nil {
 		t.Fatalf("ProxyForRequest 报错: %v", err)
