@@ -8,7 +8,6 @@ package shell
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -27,10 +26,6 @@ import (
 	"github.com/unbox/unbox/internal/store"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
-
-// testStreamURL 是 M1 冒烟用的一条公开 HLS 测试流（mux test-streams）。
-// 选 HLS 而非 MP4：本机网络可达，且更贴近 IPTV 的实际播放形态。
-const testStreamURL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
 
 // ShellService 是暴露给前端的壳层服务。
 // player 为 Task 5 起注入的播放器实例；为 nil 时表示「播放器未就绪」。
@@ -89,18 +84,6 @@ func (s *ShellService) Platform() string {
 // PlayerReady 报告播放器是否就绪。
 func (s *ShellService) PlayerReady() bool {
 	return s.player != nil
-}
-
-// LoadTestStream 加载一条公开测试流，打通「启动 → 加载 → mpv 出画面」的最小闭环。
-// 播放器未就绪时返回明确错误（Wails 会在前端侧以异常形式抛出）。
-func (s *ShellService) LoadTestStream() error {
-	if s.player == nil {
-		return errors.New("播放器未就绪")
-	}
-	return s.player.Load(context.Background(), player.Stream{
-		URL:  testStreamURL,
-		Kind: player.StreamHLS,
-	})
 }
 
 // forceLinuxX11Backend 在 Linux 下把 GDK_BACKEND 设为 x11，必须在 GTK 初始化前调用。

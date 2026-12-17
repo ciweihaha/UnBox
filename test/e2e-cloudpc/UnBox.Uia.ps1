@@ -22,6 +22,7 @@ public static class NativeInput {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 }
 "@
 
@@ -33,9 +34,24 @@ $script:ValuePattern = [System.Windows.Automation.ValuePattern]::Pattern
 $script:RangePattern = [System.Windows.Automation.RangeValuePattern]::Pattern
 $script:ScrollPattern = [System.Windows.Automation.ScrollPattern]::Pattern
 
+# 主窗口标题带版本号（P01，57b2472 起：UnBox 0.9.18 / UnBox 0.9.17-test），
+# UIA Name 就是标题。按名字精确匹配 'UnBox' 永远找不到窗口——2026-12-16
+# 0.9.18 云电脑复测三项全 FAIL 的根因就是这个（窗口 5 秒内正常出现，
+# 截图里 UI 已渲染，是脚本认不出）。一律按前缀 'UnBox' 枚举顶层窗口。
+function Get-UnBoxWindows {
+  $all = $script:AE::RootElement.FindAll($script:TreeScope::Children,
+    [System.Windows.Automation.Condition]::TrueCondition)
+  $out = @()
+  foreach ($w in $all) {
+    try { if ($w.Current.Name -like 'UnBox*') { $out += $w } } catch { }
+  }
+  return $out
+}
+
 function Get-UnBoxWindow {
-  $cond = New-Object System.Windows.Automation.PropertyCondition($script:NameProp, 'UnBox')
-  return $script:AE::RootElement.FindFirst($script:TreeScope::Children, $cond)
+  $wins = Get-UnBoxWindows
+  if ($wins.Count -gt 0) { return $wins[0] }
+  return $null
 }
 
 function Get-WindowOwnerPid {
@@ -49,9 +65,7 @@ function Get-WindowOwnerPid {
 # 旧版进程（0.9.16 轮的 UB916-Launch 就留了一个），按名字找会测到旧窗口。
 function Get-UnBoxWindowForPid {
   param([int]$ProcessId)
-  $cond = New-Object System.Windows.Automation.PropertyCondition($script:NameProp, 'UnBox')
-  $wins = $script:AE::RootElement.FindAll($script:TreeScope::Children, $cond)
-  foreach ($w in $wins) {
+  foreach ($w in (Get-UnBoxWindows)) {
     try {
       $h = $w.Current.NativeWindowHandle
       if ($h -and (Get-WindowOwnerPid -Handle ([IntPtr]$h)) -eq $ProcessId) { return $w }
@@ -269,3 +283,14 @@ function Test-ProcessAlive {
   param([int]$Id)
   return $null -ne (Get-Process -Id $Id -ErrorAction SilentlyContinue)
 }
+
+# Hide-OwnConsole 藏起测试脚本自己的 PowerShell 控制台：2026-12-16 复测
+# 截图里控制台盖住了大半个 app 窗口，截图证据不可读、还可能抢前台。
+# 结果都写报告文件，控制台本来就不用看。dot-source 时自动执行。
+function Hide-OwnConsole {
+  try {
+    $h = [NativeInput]::GetConsoleWindow()
+    if ($h -ne [IntPtr]::Zero) { [void][NativeInput]::ShowWindow($h, 0) }
+  } catch { }
+}
+Hide-OwnConsole

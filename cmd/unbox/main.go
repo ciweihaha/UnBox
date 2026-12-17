@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/unbox/unbox/internal/player"
 	"github.com/unbox/unbox/internal/player/failover"
 	"github.com/unbox/unbox/internal/probe"
 	"github.com/unbox/unbox/internal/provider"
@@ -22,17 +23,28 @@ func main() {
 	if err := shell.CheckLinuxPrerequisites(); err != nil {
 		log.Fatal(err)
 	}
-	p, err := shell.PickPlayer()
-	if err != nil {
-		log.Printf("播放器初始化失败（继续以未就绪状态启动）: %v", err)
+	// 播放器预检（跑 mpv --version 子进程）与数据库打开互不依赖，并行做，
+	// 窗口出现时间取两者最大值而不是之和（慢盘/杀软扫描时差得明显）。
+	type playerResult struct {
+		p   player.Player
+		err error
 	}
-	pl := p // player.Player，可能 nil
-	if p != nil {
-		pl = failover.New(p, probe.NewProber())
-	}
+	playerCh := make(chan playerResult, 1)
+	go func() {
+		p, err := shell.PickPlayer()
+		playerCh <- playerResult{p, err}
+	}()
 	st, serr := store.Open(appDataPath())
 	if serr != nil {
 		log.Printf("数据库初始化失败（收藏/最近不可用）: %v", serr)
+	}
+	res := <-playerCh
+	if res.err != nil {
+		log.Printf("播放器初始化失败（继续以未就绪状态启动）: %v", res.err)
+	}
+	pl := res.p // player.Player，可能 nil
+	if res.p != nil {
+		pl = failover.New(res.p, probe.NewProber())
 	}
 	// 初始 Provider 为空：等待前端 ImportSubscription 后重建。
 	var pv provider.Provider

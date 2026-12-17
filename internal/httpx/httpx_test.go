@@ -278,3 +278,15 @@ func TestInsecureHostIPv6(t *testing.T) {
 type ioError string
 
 func (e ioError) Error() string { return string(e) }
+
+// TestReadAllLimitDefaultCap：limit<=0 不再无上限读，超兜底封顶报 ErrBodyTooLarge。
+func TestReadAllLimitDefaultCap(t *testing.T) {
+	body, err := readAllLimit(strings.NewReader("ok"), 0)
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("小响应应正常读出，实际 body=%q err=%v", body, err)
+	}
+	big := strings.NewReader(strings.Repeat("x", defaultBodyLimit+1))
+	if _, err := readAllLimit(big, 0); !errors.Is(err, ErrBodyTooLarge) {
+		t.Fatalf("超兜底封顶应返回 ErrBodyTooLarge，实际 %v", err)
+	}
+}

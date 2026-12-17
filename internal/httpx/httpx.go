@@ -198,9 +198,14 @@ func insecureRetryError(err error) error {
 	return fmt.Errorf("已按主机豁免跳过证书校验，但仍连接失败: %w", err)
 }
 
+// defaultBodyLimit 是调用方没给上限（limit<=0）时的兜底封顶：响应来自
+// 不可信源站，无上限 ReadAll 能被失控服务端撑爆内存。32MB 高于现有全部
+// 调用方的显式上限（最大 16MB），只兜底不改变正常路径行为。
+const defaultBodyLimit = 32 << 20
+
 func readAllLimit(r io.Reader, limit int64) ([]byte, error) {
 	if limit <= 0 {
-		return io.ReadAll(r)
+		limit = defaultBodyLimit
 	}
 	body, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
