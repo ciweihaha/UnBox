@@ -44,6 +44,9 @@ const props = defineProps<{
   mpvPaused?: boolean
   /** 进度停滞多久判死（毫秒）：直播默认 10 秒，点播默认 15 秒。 */
   stallThresholdMs?: number
+  /** 直播模式：没有有限时长——不显示进度条/片头片尾标记，播到窗口末尾
+   * （ended）按停滞上报触发重连回直播边缘，而不是当点播播完停住。 */
+  live?: boolean
 }>()
 const emit = defineEmits<{
   fallback: [id: string, position: number]
@@ -371,6 +374,10 @@ function scheduleHideControls(): void {
 }
 
 function onPlay(): void {
+  // 播起来了就清零重试预算：直播一播几小时，预算只该约束连续失败，
+  // 不能攒满后一次抖动就放弃恢复（2026-12-20 直播卡住报告）。
+  networkRestarts = 0
+  mediaRecoveries = 0
   playing.value = true
   hasStarted.value = true
   seeking.value = false
@@ -507,7 +514,8 @@ function onVolumeInput(event: Event): void {
 function refresh(): void {
   const element = video.value
   if (!element || !props.plan) return
-  refreshResume.value = element.currentTime || 0
+  // 直播刷新回直播边缘，不续旧位置（旧窗口可能已滑出清单）。
+  refreshResume.value = props.live ? null : element.currentTime || 0
   seeking.value = true // 重载期间给「正在跳转…」反馈，出画后由 onPlay 清除
   attach(props.plan)
 }
@@ -666,6 +674,18 @@ function onLoadedMetadata() {
   applyRotation()
 }
 
+// onEnded：点播播完上报 ended；直播没有「播完」——清单窗口滑到末尾、
+  // 新分片没续上时 video 也会 ended 并暂停，停滞检测随暂停停表，
+  // 不上报就永久冻在最后一帧（2026-12-20 实拍：02:32/02:50 后卡住）。
+  // 直播 ended 按停滞上报，上层重连回直播边缘。
+function onEnded(): void {
+  if (props.live) {
+    emit('stalled')
+    return
+  }
+  emit('playback', 'ended')
+}
+
 function onCanPlay() {
   emit('playback', 'ready')
   requestAutoplay()
@@ -704,7 +724,20 @@ async function attach(plan: PlaybackPlan | null) {
   element.playbackRate = playbackRate.value
   applyRotation()
   if (plan.Kind === 'hls' && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: false })
+    // 直播清单只有 3 片约 17 秒、服务端偶发返旧清单（序号倒退），
+    // 默认缓冲（30 秒）一抖就 underrun 卡住；直播加大缓冲+重试扛抖动。
+    hls = new Hls(props.live ? {
+      enableWorker: false,
+      maxBufferLength: 60,
+      maxMaxBufferLength: 120,
+      backBufferLength: 60,
+      liveSyncDurationCount: 3,
+      liveMaxLatencyDurationCount: 10,
+      manifestLoadingMaxRetry: 6,
+      levelLoadingMaxRetry: 6,
+      fragLoadingMaxRetry: 6,
+      startFragPrefetch: true,
+    } : { enableWorker: false })
     hls.on(Hls.Events.ERROR, onHlsError)
     hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, onHlsSubtitleTracksUpdated)
     hls.loadSource(plan.URL); hls.attachMedia(element)
@@ -775,7 +808,7 @@ onBeforeUnmount(() => {
       @waiting="emit('playback', 'buffering')"
       @stalled="emit('playback', 'buffering')"
       @canplay="onCanPlay"
-      @ended="emit('playback', 'ended')"
+      @ended="onEnded"
       @volumechange="onVolumeChange"
       @ratechange="onRateUpdate"
       @seeking="seeking = true"
@@ -797,10 +830,10 @@ onBeforeUnmount(() => {
         <button v-if="isHls" class="track-toggle" type="button" title="轨道设置" aria-label="轨道设置" @click.stop="menuOpen = !menuOpen">⚙</button>
         <button class="refresh-btn" type="button" title="刷新：不丢进度重新加载当前视频" aria-label="刷新当前视频" @click.stop="refresh">↻ 刷新</button>
         <button class="rotate-toggle" type="button" :title="`画面旋转（当前 ${rotation}°）`" aria-label="画面旋转" @click.stop="cycleRotation">⟳ {{ rotation }}°</button>
-        <button class="skip-btn" type="button"
+        <button v-if="!live" class="skip-btn" type="button"
           title="左键：把当前位置标记为片头结束点；右键：重置为 00:00（不跳片头）"
           aria-label="片头标记" @click.stop="markIntro" @contextmenu.prevent.stop="emit('resetIntro')">片头 {{ formatTime(skipMarks?.IntroEnd || 0) }}</button>
-        <button class="skip-btn" type="button"
+        <button v-if="!live" class="skip-btn" type="button"
           :title="`左键：把当前位置标记为片尾开始点；右键：重置为片尾 ${formatTime(duration)}（不跳片尾）`"
           aria-label="片尾标记" @click.stop="markOutro" @contextmenu.prevent.stop="emit('resetOutro')">片尾 {{ formatTime(skipMarks?.OutroStart || duration) }}</button>
       </div>
@@ -809,8 +842,8 @@ onBeforeUnmount(() => {
           <svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
           <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
         </button>
-        <span class="ctrl-time">{{ formatTime(currentTime) }} / {{ formatTime(duration) }}</span>
-        <div class="seek-slot">
+        <span class="ctrl-time">{{ live ? '直播中' : formatTime(currentTime) + ' / ' + formatTime(duration) }}</span>
+        <div v-if="!live" class="seek-slot">
           <span v-if="seekHover !== null" class="seek-bubble" :style="{ left: (seekHover * 100) + '%' }">{{ formatTime((seekHover ?? 0) * (duration || 0)) }}</span>
           <input class="ctrl-seek" type="range" min="0" :max="duration || 0" step="0.1" :value="currentTime"
             :style="{ '--seek-fill': (duration ? Math.round(Math.min(1, Math.max(0, currentTime / duration)) * 100) : 0) + '%' }"

@@ -1,7 +1,7 @@
 import { episodePageIndex } from './episodes'
 
 export type VodView = 'list' | 'search' | 'detail'
-export type VodDetailOrigin = 'home' | 'search' | 'list' | 'favorites'
+export type VodDetailOrigin = 'home' | 'search' | 'list' | 'favorites' | 'hot'
 // 搜索结果缓存只服务「详情页返回时恢复上次结果」。这是 TTL 的默认回退值
 // （30 分钟），实际值由用户在设置页选择并经 createVodSearchCache 传入。
 export const VOD_SEARCH_CACHE_TTL = 30 * 60 * 1000
@@ -24,7 +24,7 @@ export interface VodSearchCache<T> {
   expiresAt: number
 }
 
-export function vodBackTarget(origin: VodDetailOrigin): Exclude<VodView, 'detail'> | 'home' | 'favorites' {
+export function vodBackTarget(origin: VodDetailOrigin): Exclude<VodView, 'detail'> | 'home' | 'favorites' | 'hot' {
   return origin
 }
 

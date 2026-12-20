@@ -1,4 +1,4 @@
-export type PlaybackMode = 'home' | 'vod' | 'live' | 'search' | 'favorites' | 'settings'
+export type PlaybackMode = 'home' | 'vod' | 'live' | 'search' | 'favorites' | 'settings' | 'hot'
 export type PlaybackScope = 'live' | 'vod'
 export type PlaybackStatus = 'idle' | 'preparing' | 'playing' | 'reconnecting' | 'error'
 

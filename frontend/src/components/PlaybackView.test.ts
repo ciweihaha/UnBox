@@ -47,7 +47,9 @@ vi.mock('hls.js', () => {
     startLoad = vi.fn()
     recoverMediaError = vi.fn()
     destroy = vi.fn()
-    constructor() {
+    config: any
+    constructor(config?: any) {
+      this.config = config
       instances.hls.push(this)
     }
   }
@@ -735,5 +737,28 @@ describe('空格暂停 / 暂停提示', () => {
     await wrapper.find('video').trigger('playing')
     await wrapper.find('.playback-view').trigger('keydown', { key: 'k' })
     expect(pause).toHaveBeenCalled()
+  })
+
+  it('直播播到窗口末尾（ended）上报 stalled 触发重连，不当点播结束', async () => {
+    const wrapper = await mountView({}, { live: true })
+    await wrapper.find('video').trigger('ended')
+    expect(wrapper.emitted('stalled')).toHaveLength(1)
+    expect(wrapper.emitted('playback')).toBeUndefined()
+  })
+
+  it('直播不显示片头片尾标记和有限时长进度条', async () => {
+    const wrapper = await mountView({}, { live: true })
+    expect(wrapper.findAll('.skip-btn')).toHaveLength(0)
+    expect(wrapper.find('.ctrl-seek').exists()).toBe(false)
+    expect(wrapper.find('.ctrl-time').text()).toContain('直播')
+  })
+
+  it('直播 HLS 用大缓冲和多重试配置扛清单抖动', async () => {
+    await mountView({}, { live: true })
+    const cfg = instances.hls[0].config
+    expect(cfg.maxBufferLength).toBeGreaterThanOrEqual(60)
+    expect(cfg.fragLoadingMaxRetry).toBeGreaterThanOrEqual(6)
+    expect(cfg.manifestLoadingMaxRetry).toBeGreaterThanOrEqual(6)
+    expect(cfg.levelLoadingMaxRetry).toBeGreaterThanOrEqual(6)
   })
 })

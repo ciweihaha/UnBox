@@ -4,7 +4,7 @@
 // 按包含匹配（「连续剧」「剧集」都算电视，「少儿」算儿童）。
 // 顶部只放电影 / 电视 / 综艺 / 儿童四个分类入口，其余分类走首页快捷入口与搜索。
 
-export type TopNavKey = 'home' | 'movies' | 'tv' | 'variety' | 'kids' | 'live' | 'favorites' | 'vod' | ''
+export type TopNavKey = 'home' | 'movies' | 'tv' | 'variety' | 'kids' | 'live' | 'favorites' | 'hot' | 'vod' | ''
 
 export interface TopNavCategory {
   key: 'movies' | 'tv' | 'variety' | 'kids'

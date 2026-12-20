@@ -32,6 +32,7 @@ import { CF_VOD_SOURCE_MANUAL, DEFAULT_CF_VOD_DIRECTORY_URL, parseCfVodDirectory
 import { titleBarColourForTheme } from './titleBarTheme'
 import { autoClearMessage } from './ephemeralMessage'
 import { LIVE_STALL_MS, VOD_STALL_MS } from './playbackStall'
+import { mergeHotLists, pickHotCategories } from './hotList'
 import { installWheelScrollFallback } from './wheelScroll'
 import DOMPurify from 'dompurify'
 
@@ -70,7 +71,7 @@ const errMsg = ref('')
 const importProgress = ref<Progress | null>(null)
 const importingKind = ref<'' | 'vod' | 'live'>('')
 const importing = computed(() => importingKind.value !== '')
-const mode = ref<'home' | 'vod' | 'live' | 'search' | 'favorites' | 'settings'>('home')
+const mode = ref<'home' | 'vod' | 'live' | 'search' | 'favorites' | 'settings' | 'hot'>('home')
 const sources = ref<SourceInfo[]>([])
 const activeSite = ref('')
 const activeLine = ref('')
@@ -83,6 +84,11 @@ const vodActiveCat = ref('')
 const vodFilterDraft = ref<Record<string, string>>({})
 const vodFilterActive = ref<Record<string, string> | null>(null)
 const vodListItems = ref<VodItem[]>([])
+// 最近热播：电影/电视/综艺/动漫/儿童各分类第一页聚合（见 hotList.ts）。
+const hotItems = ref<VodItem[]>([])
+const hotLoading = ref(false)
+const hotError = ref('')
+let hotRequest = 0
 const vodSearchItems = ref<VodItem[]>([])
 // 搜索结果列表的组件实例引用：详情页返回时用它恢复上次选中的滚动位置。
 const searchListRef = ref<InstanceType<typeof ContentCardList> | null>(null)
@@ -538,6 +544,7 @@ const navActive = computed(() => {
   if (mode.value === 'home') return 'home'
   if (mode.value === 'live') return 'live'
   if (mode.value === 'favorites') return 'favorites'
+  if (mode.value === 'hot') return 'hot'
   if (mode.value === 'vod') {
     const title = vodCategories.value.find(c => c.ID === vodActiveCat.value)?.Title ?? ''
     return topNavKeyForCategory(title)
@@ -755,7 +762,7 @@ async function recheckMpv() {
   } catch (e) { handleError(e) }
 }
 
-async function switchMode(m: 'home' | 'vod' | 'live' | 'search' | 'favorites' | 'settings') {
+async function switchMode(m: 'home' | 'vod' | 'live' | 'search' | 'favorites' | 'settings' | 'hot') {
   if (m !== 'search' && searching.value) await invalidateSearch()
   if (m !== 'live' && activePlayback.value?.scope === 'live') await stopPlayback('live')
   if (m !== mode.value && activePlayback.value?.scope === 'vod') await stopPlayback('vod')
@@ -772,6 +779,11 @@ async function switchMode(m: 'home' | 'vod' | 'live' | 'search' | 'favorites' | 
     vodDetail.value = null
     await loadVodSearchHistory()
   }
+  else if (m === 'hot') {
+    vodView.value = 'list'
+    vodDetail.value = null
+    await loadHot()
+  }
   else if (m === 'favorites') {
     vodView.value = 'list'
     vodDetail.value = null
@@ -780,6 +792,40 @@ async function switchMode(m: 'home' | 'vod' | 'live' | 'search' | 'favorites' | 
   else if (m === 'home') { navScrolled.value = false; await refreshHome() }
   else if (m === 'settings') { await reloadSourceHistory(); await reloadInsecureTLSHosts(); await loadVodSourceStatus(); await loadSearchThreads(); await loadSearchCacheTTL(); await playbackSettingsStore.load(); await translateSettingsStore.load(); await liveSubtitleSettingsStore.load() }
 }
+
+// loadHot 拉最近热播：先确保分类已加载，再并行取各主分类第一页聚合。
+// 单个分类失败不拖垮整页；全失败才报错。条目补 Site，点开详情走当前站。
+async function loadHot() {
+  const request = ++hotRequest
+  hotLoading.value = true
+  hotError.value = ''
+  try {
+    if (!vodCategories.value.length) await refreshVod()
+    if (request !== hotRequest) return
+    const cats = pickHotCategories(vodCategories.value)
+    if (!cats.length || !activeSite.value) {
+      hotItems.value = []
+      hotError.value = '暂无可用分类，请先在设置里确认点播源'
+      return
+    }
+    const site = activeSite.value
+    const pages = await Promise.all(cats.map(async (c) => {
+      try {
+        const page = await ShellService.VodListFiltered(site, c.ID, 1, null) as VodListPage
+        return (page?.Items ?? []).map(it => ({ ...it, Site: it.Site || site, Group: it.Group || c.Title }))
+      } catch { return [] as VodItem[] }
+    }))
+    if (request !== hotRequest) return
+    hotItems.value = mergeHotLists(pages)
+    if (!hotItems.value.length) hotError.value = '热播内容加载失败，请重试'
+  } catch (e) {
+    if (request === hotRequest) hotError.value = String(e)
+  } finally {
+    if (request === hotRequest) hotLoading.value = false
+  }
+}
+
+const hotCardItems = computed<ContentCardItem[]>(() => hotItems.value.map(it => vodCardItem(it)))
 
 async function refreshHome() {
   try {
@@ -1623,7 +1669,9 @@ async function openVodDetail(item: VodItem) {
   if (vodDetailLoading.value) return // 上一个详情请求还没回，忽略连点
   // 站点与来源在 try 外先定好：失败分支要靠它弹失效弹窗。
   const site = item.Site || activeSite.value
-  const origin: VodDetailOrigin = mode.value === 'favorites'
+  const origin: VodDetailOrigin = mode.value === 'hot'
+    ? 'hot'
+    : mode.value === 'favorites'
     ? 'favorites'
     : mode.value === 'search' || vodView.value === 'search' ? 'search' : 'list'
   vodDetailOrigin.value = origin
@@ -1747,6 +1795,10 @@ async function backFromVodDetail() {
   if (target === 'favorites') {
     mode.value = 'favorites'
     await loadVodFavorites()
+    return
+  }
+  if (target === 'hot') {
+    mode.value = 'hot'
     return
   }
   vodView.value = 'list'
@@ -2290,6 +2342,7 @@ onBeforeUnmount(() => {
 
       <nav class="nav-links" aria-label="主导航">
         <button :class="{ active: navActive === 'home' }" @click="switchMode('home')">首页</button>
+        <button :class="{ active: navActive === 'hot' }" @click="switchMode('hot')">最近热播</button>
         <button v-for="cat in TOP_NAV_CATEGORIES" :key="cat.key" :class="{ active: navActive === cat.key }" @click="goTopNavCategory(cat)">{{ cat.label }}</button>
         <button :class="{ active: navActive === 'live' }" @click="switchMode('live')">直播</button>
         <button :class="{ active: navActive === 'favorites' }" @click="switchMode('favorites')">我的片单</button>
@@ -2439,6 +2492,23 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- 点播收藏 -->
+    <!-- 最近热播：各分类第一页聚合，点卡片进详情正常播放 -->
+    <section v-if="mode === 'hot'" class="favorites-page">
+      <h2>最近热播</h2>
+      <p v-if="hotLoading && !hotItems.length" class="vod-state" role="status" aria-live="polite">正在加载热播…</p>
+      <p v-else-if="hotError && !hotItems.length" class="vod-state vod-state-error" role="alert">
+        <span>{{ hotError }}</span>
+        <button type="button" class="vod-list-more" @click="loadHot()">重新加载</button>
+      </p>
+      <ContentCardList
+        v-else
+        list-class="favorites-list"
+        :items="hotCardItems"
+        :style="contentCardStyle"
+        @select="(i) => openVodDetail(hotItems[i])"
+      />
+    </section>
+
     <section v-if="mode === 'favorites'" class="favorites-page">
       <h2>点播收藏</h2>
       <p v-if="!vodFavorites.length" class="home-empty">暂无点播收藏</p>
@@ -2480,7 +2550,7 @@ onBeforeUnmount(() => {
       <aside class="player">
         <p v-if="liveNowPlaying" class="now">{{ livePlaybackStatus === 'reconnecting' ? '正在重连' : '正在播放' }}：{{ liveNowPlaying }}<span v-if="livePlaybackStatus === 'reconnecting'">（第 {{ liveReconnectAttempts }} 次）</span></p>
         <p v-if="livePlaybackStatus === 'error'" class="playback-error" aria-live="assertive">频道播放失败：{{ livePlaybackError }}</p>
-        <PlaybackView ref="livePlayerRef" :plan="livePagePlaybackPlan" :stall-threshold-ms="LIVE_STALL_MS" :mpv-paused="mpvPaused" :translate-enabled="translateSettings.Enabled" :translate-text="translateSubtitleText" :live-subtitle="liveSubtitleText" :live-subtitle-enabled="liveSubtitleSettings.Enabled" :live-audio-pusher="liveAudioPusher" @fallback="(id, position) => fallbackToMpv('live', id, livePlaybackToken, position)" @stalled="onLiveStalled" @toggle-pause="toggleMpvPause" />
+        <PlaybackView ref="livePlayerRef" live :plan="livePagePlaybackPlan" :stall-threshold-ms="LIVE_STALL_MS" :mpv-paused="mpvPaused" :translate-enabled="translateSettings.Enabled" :translate-text="translateSubtitleText" :live-subtitle="liveSubtitleText" :live-subtitle-enabled="liveSubtitleSettings.Enabled" :live-audio-pusher="liveAudioPusher" @fallback="(id, position) => fallbackToMpv('live', id, livePlaybackToken, position)" @stalled="onLiveStalled" @toggle-pause="toggleMpvPause" />
       </aside>
 
       <div v-if="liveToast" class="app-toast" role="status" aria-live="polite">{{ liveToast }}</div>
