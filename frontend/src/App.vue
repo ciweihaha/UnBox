@@ -2355,7 +2355,7 @@ onBeforeUnmount(() => {
 
       <nav class="nav-links" aria-label="主导航">
         <button :class="{ active: navActive === 'home' }" @click="switchMode('home')">首页</button>
-        <button :class="{ active: navActive === 'hot' }" @click="switchMode('hot')">最近热播</button>
+        <button :class="{ active: navActive === 'hot' }" @click="switchMode('hot')">最近比较火的电影电视剧</button>
         <button v-for="cat in TOP_NAV_CATEGORIES" :key="cat.key" :class="{ active: navActive === cat.key }" @click="goTopNavCategory(cat)">{{ cat.label }}</button>
         <button :class="{ active: navActive === 'live' }" @click="switchMode('live')">直播</button>
         <button :class="{ active: navActive === 'favorites' }" @click="switchMode('favorites')">我的片单</button>
@@ -2507,7 +2507,7 @@ onBeforeUnmount(() => {
     <!-- 点播收藏 -->
     <!-- 最近热播：各分类第一页聚合，点卡片进详情正常播放 -->
     <section v-if="mode === 'hot'" class="favorites-page">
-      <h2>最近热播</h2>
+      <h2>最近比较火的电影电视剧</h2>
       <p v-if="hotLoading && !hotItems.length" class="vod-state" role="status" aria-live="polite">正在加载热播…</p>
       <p v-else-if="hotError && !hotItems.length" class="vod-state vod-state-error" role="alert">
         <span>{{ hotError }}</span>
