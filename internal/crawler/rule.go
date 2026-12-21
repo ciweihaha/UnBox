@@ -190,6 +190,59 @@ func parseCallArgs(s string) []string {
 	return out
 }
 
+// splitTopLevel 按分隔符切分，但不切引号内与括号内的分隔符：
+// 选择器里的 :matches(a&&b)、:replace('x&&y','z') 以及参数里的
+// replace('a,b','c') 都不能被误切（与 tvbox/rule 的 xpathSplitSteps 同类修复）。
+func splitTopLevel(s, delim string) []string {
+	var out []string
+	var cur strings.Builder
+	quote := byte(0)
+	depth := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if quote != 0 {
+			cur.WriteByte(c)
+			if c == '\\' && i+1 < len(s) {
+				cur.WriteByte(s[i+1])
+				i += 2
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			i++
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+			cur.WriteByte(c)
+			i++
+		case '(':
+			depth++
+			cur.WriteByte(c)
+			i++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			cur.WriteByte(c)
+			i++
+		default:
+			if depth == 0 && strings.HasPrefix(s[i:], delim) {
+				out = append(out, cur.String())
+				cur.Reset()
+				i += len(delim)
+				continue
+			}
+			cur.WriteByte(c)
+			i++
+		}
+	}
+	out = append(out, cur.String())
+	return out
+}
+
 // installRule 注入全局 pdfh/pdfa/pd。
 //
 // 与 drpy2 的 parseTags.jsp 保持一致：脚本大量使用 `pdfa(html, ".list&&li")`
