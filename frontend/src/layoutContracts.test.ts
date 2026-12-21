@@ -177,7 +177,8 @@ describe('错误展示去重契约', () => {
   it('同一个错误不在页面上重复展示', () => {
     expect(app.match(/v-if="errMsg"/g) ?? []).toHaveLength(1)
     expect(app).not.toContain('分类加载失败：{{ vodCategoryError }}')
-    expect(app).toMatch(/v-else-if="vodCategoryError"[^>]*>分类加载失败</)
+    expect(app).toMatch(/v-else-if="vodCategoryError"[^>]*>分类加载失败/)
+    expect(app).toContain('@click="refreshVod()">重新加载</button>')
   })
 })
 

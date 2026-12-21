@@ -164,6 +164,10 @@ type vodCategoryCacheEntry struct {
 
 const vodCategoryCacheTTL = 5 * time.Second
 
+// vodCategoryTimeout 分类单次请求上限；vodCategoryRetryDelay 重试间隔（测试可改小）。
+var vodCategoryTimeout = 20 * time.Second
+var vodCategoryRetryDelay = 800 * time.Millisecond
+
 // VodFavoriteInfo 是前端展示用的点播收藏。
 type VodFavoriteInfo struct {
 	Site  string
@@ -1307,7 +1311,23 @@ func (s *ShellService) VodCategories(site string) ([]Section, error) {
 	if err != nil {
 		return nil, err
 	}
-	secs, err := pv.Home(context.Background())
+	// 分类是点播/热播的入口：单次请求抖动（超时/连接重置）不能整页失败，
+	// 带整体超时重试 3 次；全失败才报错（前端另有重新加载入口）。
+	var secs []provider.Section
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(vodCategoryRetryDelay)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), vodCategoryTimeout)
+		secs, err = pv.Home(ctx)
+		cancel()
+		if err == nil && len(secs) > 0 {
+			break
+		}
+		if err == nil {
+			err = errors.New("点播分类为空：源站未返回分类，请重试或更换站点")
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

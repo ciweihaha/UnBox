@@ -2570,7 +2570,7 @@ onBeforeUnmount(() => {
 
       <div v-if="vodCategoryLoading" class="app-toast" role="status" aria-live="polite">正在加载分类…</div>
       <!-- 顶部只留状态；完整错误文本统一在底部错误条展示一次，避免上下重复。 -->
-      <p v-else-if="vodCategoryError" class="vod-state vod-state-error" aria-live="assertive">分类加载失败</p>
+      <p v-else-if="vodCategoryError" class="vod-state vod-state-error" aria-live="assertive">分类加载失败 <button type="button" class="vod-list-more" @click="refreshVod()">重新加载</button></p>
 
       <div class="vod-layout">
         <section class="vod-main">

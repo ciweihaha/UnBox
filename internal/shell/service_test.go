@@ -396,6 +396,32 @@ func TestVodCategoriesUsesShortTTLCache(t *testing.T) {
 	}
 }
 
+type flakyHomeProvider struct {
+	stubProvider
+	calls int
+}
+
+func (p *flakyHomeProvider) Home(context.Context) ([]provider.Section, error) {
+	p.calls++
+	if p.calls < 3 {
+		return nil, errors.New("连接重置")
+	}
+	return []provider.Section{{ID: "10", Title: "电影"}}, nil
+}
+
+func TestVodCategoriesRetriesFlakyHome(t *testing.T) {
+	old := vodCategoryRetryDelay
+	vodCategoryRetryDelay = time.Millisecond
+	defer func() { vodCategoryRetryDelay = old }()
+	svc := NewShellService(nil, nil, nil)
+	p := &flakyHomeProvider{stubProvider: stubProvider{key: "s1"}}
+	svc.vods["s1"] = p
+	secs, err := svc.VodCategories("s1")
+	if err != nil || len(secs) != 1 || p.calls != 3 {
+		t.Fatalf("VodCategories 重试 = %+v, %v, calls=%d", secs, err, p.calls)
+	}
+}
+
 func TestVodSourcesAndRoutes(t *testing.T) {
 	svc := NewShellService(nil, nil, nil)
 	svc.vods["s1"] = &stubProvider{key: "s1"}
