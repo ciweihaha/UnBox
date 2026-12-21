@@ -118,12 +118,12 @@ func (e *Engine) installHelpers() {
 		"pd":   e.jspPick(false),
 		"pdfa": e.jspPick(true),
 	})
-	// setResult 是 drpy2 脚本的收尾原语：列表（一级/搜索）接收
-	// [{url,title,img,pic_url,desc,...}]，组装成全局 VODS 并返回；详情/搜索
-	// 动作接收播放项数组 [{title,url,...}]，在 VOD.vod_play_url 为空时按
-	// title$url（# 连接）兜底生成。缺了它（或错误地只写 VOD）时，脚本跑完
-	// VODS 仍为空，分类/搜索列表一条都出不来——分享戏曲这类用 setResult
-	// 的站点整站「看不了」。已有播放地址时不再覆盖（脚本既设值优先）。
+	// setResult 是 drpy2 的列表收尾原语（一级/搜索）：接收
+	// [{url,title,img,pic_url,desc,...}]，组装成全局 VODS 并返回。
+	// 缺了它（或错误地只写 VOD）时，脚本跑完 VODS 仍为空，分类/搜索列表一条都
+	// 出不来——分享戏曲这类用 setResult 的站点整站「看不了」。
+	// 兼容旧行为：脚本同时设置过 VOD 且其 vod_play_url 为空时，用同一批
+	// title/url 兜底补播放地址（部分详情脚本依赖）。
 	_ = e.vm.Set("setResult", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			return e.vm.ToValue([]any{})

@@ -190,62 +190,6 @@ func parseCallArgs(s string) []string {
 	return out
 }
 
-// splitTopLevel 按顶层分隔符切分：引号内与括号内的分隔符不是切分点。
-//
-// 规则链按 && 切分时，match(a&&b)、replace('x&&y','z') 这类参数里的 &&
-// 不能把链切散；replace('a,b','c') 参数里的逗号也不能切分参数。
-// 与 xpath 按引号切分步是同一类问题（见 xpathSplitSteps）。
-// 引号支持单双引号与反斜杠转义；括号支持嵌套。
-func splitTopLevel(s, delim string) []string {
-	var out []string
-	var cur strings.Builder
-	quote := byte(0)
-	depth := 0
-	for i := 0; i < len(s); {
-		c := s[i]
-		if quote != 0 {
-			cur.WriteByte(c)
-			if c == '\\' && i+1 < len(s) {
-				cur.WriteByte(s[i+1])
-				i += 2
-				continue
-			}
-			if c == quote {
-				quote = 0
-			}
-			i++
-			continue
-		}
-		switch c {
-		case '\'', '"':
-			quote = c
-			cur.WriteByte(c)
-			i++
-		case '(':
-			depth++
-			cur.WriteByte(c)
-			i++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-			cur.WriteByte(c)
-			i++
-		default:
-			if depth == 0 && strings.HasPrefix(s[i:], delim) {
-				out = append(out, cur.String())
-				cur.Reset()
-				i += len(delim)
-				continue
-			}
-			cur.WriteByte(c)
-			i++
-		}
-	}
-	out = append(out, cur.String())
-	return out
-}
-
 // installRule 注入全局 pdfh/pdfa/pd。
 //
 // 与 drpy2 的 parseTags.jsp 保持一致：脚本大量使用 `pdfa(html, ".list&&li")`

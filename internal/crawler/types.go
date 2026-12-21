@@ -94,13 +94,9 @@ func (m *FilterMap) UnmarshalJSON(b []byte) error {
 				return fmt.Errorf("filter 解压失败: %w", err)
 			}
 			defer zr.Close()
-			// filter 来自远程规则脚本，解压封顶防压缩炸弹（与脚本大小上限一致）。
-			raw, err = io.ReadAll(io.LimitReader(zr, maxScriptBytes+1))
+			raw, err = io.ReadAll(zr)
 			if err != nil {
 				return fmt.Errorf("filter 解压失败: %w", err)
-			}
-			if len(raw) > maxScriptBytes {
-				return fmt.Errorf("filter 解压后超过 %d 字节限制", maxScriptBytes)
 			}
 		}
 		decoded = raw
