@@ -800,24 +800,37 @@ async function loadHot() {
   hotLoading.value = true
   hotError.value = ''
   try {
-    if (!vodCategories.value.length) await refreshVod()
-    if (request !== hotRequest) return
-    const cats = pickHotCategories(vodCategories.value)
-    if (!cats.length || !activeSite.value) {
-      hotItems.value = []
-      hotError.value = '暂无可用分类，请先在设置里确认点播源'
-      return
-    }
-    const site = activeSite.value
-    const pages = await Promise.all(cats.map(async (c) => {
+    if (!sources.value.length) await loadSources()
+    // 当前站分类拉不到/为空时自动换其他点播站兜底（最多试 4 个），
+    // 不让单个源站抖动把热播整页打空白；成功的站设为当前站。
+    const siteOrder = [activeSite.value, ...vodSites.value.map(s => s.ID)]
+      .filter((s, i, a) => !!s && a.indexOf(s) === i).slice(0, 4)
+    for (const site of siteOrder) {
+      if (request !== hotRequest) return
+      let cats: Section[] = []
       try {
-        const page = await ShellService.VodListFiltered(site, c.ID, 1, null) as VodListPage
-        return (page?.Items ?? []).map(it => ({ ...it, Site: it.Site || site, Group: it.Group || c.Title }))
-      } catch { return [] as VodItem[] }
-    }))
-    if (request !== hotRequest) return
-    hotItems.value = mergeHotLists(pages)
-    if (!hotItems.value.length) hotError.value = '热播内容加载失败，请重试'
+        const all = (site === activeSite.value && vodCategories.value.length)
+          ? vodCategories.value
+          : (await ShellService.VodCategories(site)) ?? []
+        cats = pickHotCategories(all)
+      } catch { continue }
+      if (!cats.length) continue
+      const pages = await Promise.all(cats.map(async (c) => {
+        try {
+          const page = await ShellService.VodListFiltered(site, c.ID, 1, null) as VodListPage
+          return (page?.Items ?? []).map(it => ({ ...it, Site: it.Site || site, Group: it.Group || c.Title }))
+        } catch { return [] as VodItem[] }
+      }))
+      if (request !== hotRequest) return
+      const merged = mergeHotLists(pages)
+      if (merged.length) {
+        activeSite.value = site
+        hotItems.value = merged
+        return
+      }
+    }
+    hotItems.value = []
+    hotError.value = '热播内容加载失败，请重试'
   } catch (e) {
     if (request === hotRequest) hotError.value = String(e)
   } finally {
