@@ -307,11 +307,11 @@ func TestFetchCfVodDirectoryRejectsOversized(t *testing.T) {
 // TestMigrateLegacyDomain：已存旧域名地址读出时改写新域名，其他地址不动。
 func TestMigrateLegacyDomain(t *testing.T) {
 	cases := map[string]string{
-		"https://live.ciweihaha.win/vod.json":         "https://live.ciweihaha.dpdns.org/vod.json",
-		"https://ysp.ciweihaha.win/agg":               "https://ysp.ciweihaha.dpdns.org/agg",
-		"https://live.ciweihaha.dpdns.org/vod.json":   "https://live.ciweihaha.dpdns.org/vod.json",
-		"https://example.com/vod.json":                "https://example.com/vod.json",
-		"":                                            "",
+		"https://live.ciweihaha.win/vod.json":       "https://live.ciweihaha.dpdns.org/vod.json",
+		"https://ysp.ciweihaha.win/agg":             "https://ysp.ciweihaha.dpdns.org/agg",
+		"https://live.ciweihaha.dpdns.org/vod.json": "https://live.ciweihaha.dpdns.org/vod.json",
+		"https://example.com/vod.json":              "https://example.com/vod.json",
+		"":                                          "",
 	}
 	for in, want := range cases {
 		if got := migrateLegacyDomain(in); got != want {

@@ -1,5 +1,5 @@
 // liveAudio.test.ts — 直播音频抓取：下采样、base64、混声道与抓取启停。
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   LIVE_AUDIO_SAMPLE_RATE,
   LiveAudioCapture,
@@ -8,6 +8,14 @@ import {
   mixToMono,
   type LiveAudioPusher,
 } from './liveAudio'
+
+// jsdom 没有 URL.createObjectURL，vitest 里全局 URL 是 Node 的、
+// 与 jsdom 的 Blob 不兼容，start 建 worklet Blob URL 时会抛错被吞；
+// 真实 WebView2 里两者同源没这问题，测试里无条件补桩。
+beforeAll(() => {
+  URL.createObjectURL = vi.fn(() => 'blob:mock')
+  URL.revokeObjectURL = vi.fn()
+})
 
 describe('downsampleTo16k', () => {
   it('48kHz 按 3:1 抽成 16kHz', () => {
