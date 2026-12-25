@@ -159,6 +159,8 @@ github.com/dop251/goja v0.0.0-20261212152308-d06156346660 h1:RgcFC8TZMM6ZP3CuNOr
 github.com/dop251/goja v0.0.0-20261212152308-d06156346660/go.mod h1:L1yoLBco9M3b2Gdh1UZHg+BIePeAdV1bwknaLLxAgoc=
 github.com/dop251/goja v0.0.0-20261223170002-9bf72d1ec554 h1:INCDhSVBi+mg6LukdS+sc6uPlzJrcKg3hfAGz2C/etQ=
 github.com/dop251/goja v0.0.0-20261223170002-9bf72d1ec554/go.mod h1:L1yoLBco9M3b2Gdh1UZHg+BIePeAdV1bwknaLLxAgoc=
+github.com/dop251/goja v0.0.0-20261224144934-61795315d335 h1:ZIsg2hp/jSOp2qw3oG9EQckc9kJhpE24/BOyx79tnsU=
+github.com/dop251/goja v0.0.0-20261224144934-61795315d335/go.mod h1:L1yoLBco9M3b2Gdh1UZHg+BIePeAdV1bwknaLLxAgoc=
 github.com/dop251/goja_nodejs v0.0.0-20260918173711-b481721df8a2 h1:4cOnoHK48VXmDGOPp2h+u7sYZw/1Ou2JbHjTgU0DF0A=
 github.com/dop251/goja_nodejs v0.0.0-20260918173711-b481721df8a2/go.mod h1:Tb7Xxye4LX7cT3i8YLvmPMGCV92IOi4CDZvm/V8ylc0=
 github.com/dop251/goja_nodejs v0.0.0-20261204204235-85041cb04762 h1:Jre5PLR21xhF27MIEfHE2m3+9ZnTMqPgZUEATwc0Eq0=

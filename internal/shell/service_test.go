@@ -1165,12 +1165,18 @@ func TestVodSearchAllLogsFailingSite(t *testing.T) {
 
 // slowSearchProvider 故意拖住 Search；配合站点级超时验证并发搜索不会
 // 被慢站点一直占住线程（超时的站点按失败跳过，整体照常返回）。
+// calls 非 nil 时统计 Search 被调用的次数，供「站点被跳过」的确定性断言
+// 使用（按耗时断言在机器负载高时会抖动）。
 type slowSearchProvider struct {
 	provider.Provider
 	delay time.Duration
+	calls *atomic.Int32
 }
 
 func (p slowSearchProvider) Search(ctx context.Context, _ string) ([]provider.Item, error) {
+	if p.calls != nil {
+		p.calls.Add(1)
+	}
 	select {
 	case <-time.After(p.delay):
 		return nil, nil
@@ -1279,14 +1285,38 @@ func TestSearchDeadSitesSurviveRestart(t *testing.T) {
 
 	// 模拟重启：新服务实例，同一份 store。
 	rebooted := NewShellService(nil, nil, st)
-	rebooted.vods = map[string]provider.Provider{"慢站点": slowSearchProvider{delay: time.Second}}
-	start := time.Now()
+	var calls atomic.Int32
+	rebooted.vods = map[string]provider.Provider{"慢站点": slowSearchProvider{delay: time.Second, calls: &calls}}
 	// 重启后第一次搜索：死站点直接跳过，0 结果、应报错说明被跳过。
 	if _, err := rebooted.VodSearchAll("q"); err == nil {
 		t.Fatal("死站点被跳过、0 结果时应返回报错")
 	}
-	if elapsed := time.Since(start); elapsed > 30*time.Millisecond {
-		t.Fatalf("死站点名单应在重启后保留并直接跳过，实际耗时 %s", elapsed)
+	// 确定性断言：被跳过的站点根本不该被调用 Search。旧断言按耗时
+	// （30ms 阈值）判断，机器负载高时跳过路径本身也会超阈值而误报。
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("死站点名单应在重启后保留并直接跳过，Search 却被调用了 %d 次", got)
+	}
+}
+
+// 名单全部过期后保存应清掉 store 里的旧名单，而不是留着过期数据
+// 永久残留（下次启动虽会过滤，但残留只会越积越脏）。
+func TestSaveSearchDeadSitesClearsStoreWhenEmpty(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "dead-clear.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetKV(searchDeadSitesKey, `{"旧站点":1}`); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewShellService(nil, nil, st)
+	svc.saveSearchDeadSites()
+	raw, ok, err := st.GetKV(searchDeadSitesKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok && raw != "" {
+		t.Fatalf("名单为空时应清掉 store 残留，got %q", raw)
 	}
 }
 

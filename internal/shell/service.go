@@ -1484,6 +1484,10 @@ func (s *ShellService) saveSearchDeadSites() {
 	}
 	s.searchDeadMu.Unlock()
 	if len(out) == 0 {
+		// 名单已空：清掉 store 里的旧名单，别让过期数据永久残留。
+		if err := s.store.SetKV(searchDeadSitesKey, ""); err != nil {
+			log.Printf("清除超时站点名单失败: %v", err)
+		}
 		return
 	}
 	raw, err := json.Marshal(out)
