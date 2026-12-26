@@ -160,7 +160,7 @@ jobs:
           # 注意：输出路径不能带 Windows 盘符（D:\…），GNU tar 会把 "D:" 当成
           # rsh 远程主机解析；用相对路径写到仓库根，正好命中上传 glob UnBox-*。
           (cd internal/crawler/assets && tar -czf \
-            "../../UnBox-${V}-windows-${ARCH}-licenses.tar.gz" \
+            "../../../UnBox-${V}-windows-${ARCH}-licenses.tar.gz" \
             THIRD-PARTY-NOTICES.txt LICENSE.cheerio.txt \
             LICENSE.bundled-deps.txt LICENSE.crypto-js.txt)
           ls -la
