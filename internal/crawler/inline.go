@@ -740,10 +740,6 @@ func canonicalVodField(expr string) string {
 	return strings.ToLower(strings.TrimSpace(expr))
 }
 
-func extractHTMLVods(html string, rule *Rule) []Vod {
-	return extractHTMLVodsClass(html, rule, "")
-}
-
 // extractHTMLVodsClass 解析 HTML 列表；fyclass 非空且规则有 detailUrl 时，
 // id 同样拼 `分类$` 前缀（drpy2 的 HTML 分类解析也这样做）。
 func extractHTMLVodsClass(html string, rule *Rule, fyclass string) []Vod {
