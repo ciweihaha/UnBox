@@ -1320,6 +1320,36 @@ func TestSaveSearchDeadSitesClearsStoreWhenEmpty(t *testing.T) {
 	}
 }
 
+// 启动加载时名单已全部过期（或损坏）应立刻清掉 store 残留，而不是
+// 等下一次全站搜索的 save 才清——用户可能长期不再全站搜索，过期
+// 数据会一直躺在 store 里。
+func TestLoadSearchDeadSitesClearsExpiredOrCorruptStore(t *testing.T) {
+	for name, raw := range map[string]string{
+		"expired": `{"旧站点":1}`,
+		"corrupt": `not-json`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, err := store.Open(filepath.Join(t.TempDir(), "dead-load-clear.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if err := st.SetKV(searchDeadSitesKey, raw); err != nil {
+				t.Fatal(err)
+			}
+			// NewShellService 内部 loadSearchDeadSites；不调用 save。
+			_ = NewShellService(nil, nil, st)
+			got, ok, err := st.GetKV(searchDeadSitesKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok && got != "" {
+				t.Fatalf("启动加载后应清掉 store 残留，got %q", got)
+			}
+		})
+	}
+}
+
 // 线程数缓存在内存里，不在每次搜索时回查数据库：回查一旦撞上 SQLITE_BUSY
 // 就会被静默降级成 1，用户把线程调到 16 也照样串行（真实踩过）。
 func TestSearchThreadsServedFromMemory(t *testing.T) {

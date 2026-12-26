@@ -1,10 +1,10 @@
 {
 	"fixed": {
-		"file_version": "0.9.22"
+		"file_version": "0.9.23"
 	},
 	"info": {
 		"0000": {
-			"ProductVersion": "0.9.22",
+			"ProductVersion": "0.9.23",
 			"CompanyName": "RejectCode",
 			"FileDescription": "UnBox - 跨平台 TVBox 兼容播放器",
 			"LegalCopyright": "© 2026, RejectCode",

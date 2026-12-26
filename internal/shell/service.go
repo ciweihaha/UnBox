@@ -1447,6 +1447,10 @@ func (s *ShellService) loadSearchDeadSites() {
 	}
 	var stored map[string]int64
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		// 名单损坏：清掉，别让坏数据每次启动都白解析一遍。
+		if err := s.store.SetKV(searchDeadSitesKey, ""); err != nil {
+			log.Printf("清除损坏的超时站点名单失败: %v", err)
+		}
 		return
 	}
 	now := time.Now()
@@ -1457,6 +1461,11 @@ func (s *ShellService) loadSearchDeadSites() {
 		}
 	}
 	if len(alive) == 0 {
+		// 名单已全部过期：启动时就清掉 store 残留，不等下一次全站
+		// 搜索的 saveSearchDeadSites（用户可能长期不再全站搜索）。
+		if err := s.store.SetKV(searchDeadSitesKey, ""); err != nil {
+			log.Printf("清除过期超时站点名单失败: %v", err)
+		}
 		return
 	}
 	s.searchDeadMu.Lock()
