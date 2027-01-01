@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -317,5 +318,58 @@ func TestMigrateLegacyDomain(t *testing.T) {
 		if got := migrateLegacyDomain(in); got != want {
 			t.Errorf("migrateLegacyDomain(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestFetchCfVodDirectoryRetriesTransientFailure：目录服务偶发 502
+// （上一轮云电脑实测初拉失败、手动刷新才恢复）时自动重试一次，
+// 不把一次抖动直接变成「目录暂时拉不到」。
+func TestFetchCfVodDirectoryRetriesTransientFailure(t *testing.T) {
+	good := newVodConfigServer(t)
+	t.Cleanup(good.Close)
+	var hits int32
+	dir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&hits, 1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sources":[{"name":"好源","url":"` + good.URL + `/vod.json"}]}`))
+	}))
+	t.Cleanup(dir.Close)
+	svc := newTestService(t)
+	if err := svc.SetCfVodDirectoryURL(dir.URL + "/sources.json"); err != nil {
+		t.Fatalf("SetCfVodDirectoryURL: %v", err)
+	}
+	got, err := svc.FetchCfVodDirectory()
+	if err != nil {
+		t.Fatalf("FetchCfVodDirectory: %v（502 后应重试成功）", err)
+	}
+	if len(got) != 1 || got[0].Name != "好源" || got[0].Sites != 1 {
+		t.Fatalf("拉取结果 = %#v, want 好源(Sites=1)", got)
+	}
+	if hits != 2 {
+		t.Fatalf("目录请求次数 = %d, want 2（失败一次 + 重试一次）", hits)
+	}
+}
+
+// TestFetchCfVodDirectoryNoRetryOn404：目录不存在（404）重试也没用，
+// 只请求一次、立即报错，前端照常用内置源顶着。
+func TestFetchCfVodDirectoryNoRetryOn404(t *testing.T) {
+	var hits int32
+	dir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(dir.Close)
+	svc := newTestService(t)
+	if err := svc.SetCfVodDirectoryURL(dir.URL + "/sources.json"); err != nil {
+		t.Fatalf("SetCfVodDirectoryURL: %v", err)
+	}
+	if _, err := svc.FetchCfVodDirectory(); err == nil {
+		t.Fatal("404 应返回错误")
+	}
+	if hits != 1 {
+		t.Fatalf("目录请求次数 = %d, want 1（404 不重试）", hits)
 	}
 }

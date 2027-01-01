@@ -133,6 +133,48 @@ const cfVodDirectoryValidateTimeout = 5 * time.Second
 // 4MB 绰绰有余；地址可由用户改、服务端不可信，不能无限读进内存。
 const maxCfVodDirectoryBytes = 4 << 20
 
+// cfVodDirectoryValidateConcurrency 是目录源验证的并发上限。
+const cfVodDirectoryValidateConcurrency = 8
+
+// cfVodDirectoryRetryDelay 是目录拉取失败后重试前的等待：
+// 只重试一次，间隔短一点，用户打开设置页不用干等。
+const cfVodDirectoryRetryDelay = 600 * time.Millisecond
+
+// fetchCfVodDirectoryBody 拉取目录正文：网络错误 / 5xx 是偶发抖动
+// （实测初拉失败、手动刷新即恢复），等一小会儿自动重试一次；
+// 4xx（如目录还没挂上的 404）重试也没用，立即报错。
+func fetchCfVodDirectoryBody(client *http.Client, dirURL string) ([]byte, error) {
+	body, retryable, err := fetchCfVodDirectoryOnce(client, dirURL)
+	if err == nil || !retryable {
+		return body, err
+	}
+	time.Sleep(cfVodDirectoryRetryDelay)
+	body, _, err = fetchCfVodDirectoryOnce(client, dirURL)
+	return body, err
+}
+
+// fetchCfVodDirectoryOnce 拉取一次目录正文，retryable 表示这次失败
+// 值不值得重试（网络错误 / 5xx）。
+func fetchCfVodDirectoryOnce(client *http.Client, dirURL string) (body []byte, retryable bool, err error) {
+	resp, err := client.Get(dirURL)
+	if err != nil {
+		return nil, true, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode >= 500,
+			errors.New("点播源目录拉取失败：HTTP " + strconv.Itoa(resp.StatusCode))
+	}
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxCfVodDirectoryBytes+1))
+	if err != nil {
+		return nil, true, err
+	}
+	if len(body) > maxCfVodDirectoryBytes {
+		return nil, false, errors.New("点播源目录超过 " + strconv.Itoa(maxCfVodDirectoryBytes) + " 字节限制")
+	}
+	return body, false, nil
+}
+
 // FetchCfVodDirectory 从目录地址拉取点播源清单：接受 {"sources": [...]}
 // 或裸数组；只要带名字和 http(s) 地址的项，去重（按地址），其余丢弃。
 // 每条源顺手验证一次（并行）：能拉到、解析出 0 个支持格式站点的源
@@ -146,31 +188,27 @@ func (s *ShellService) FetchCfVodDirectory() ([]CfVodDirectorySource, error) {
 		// 只在测试直接构造、没走 NewShellService 时兜底：同样走统一代理选择。
 		client = httpx.NewClient(cfVodDirectoryValidateTimeout)
 	}
-	resp, err := client.Get(dirURL)
+	body, err := fetchCfVodDirectoryBody(client, dirURL)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("点播源目录拉取失败：HTTP " + strconv.Itoa(resp.StatusCode))
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCfVodDirectoryBytes+1))
 	if err != nil {
 		return nil, err
-	}
-	if len(body) > maxCfVodDirectoryBytes {
-		return nil, errors.New("点播源目录超过 " + strconv.Itoa(maxCfVodDirectoryBytes) + " 字节限制")
 	}
 	list, err := parseCfVodDirectory(body)
 	if err != nil {
 		return nil, err
 	}
-	// 并行验证每条源的支持站点数，0 站点的剔掉。
+	// 并行验证每条源的支持站点数，0 站点的剔掉。并发封顶：目录地址可由
+	// 用户改、内容不可信，一份 4MB 目录能塞上万条，不能无界开连接。
+	sem := make(chan struct{}, cfVodDirectoryValidateConcurrency)
 	var wg sync.WaitGroup
 	for i := range list {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			list[i].Sites = s.validateCfVodDirectorySource(context.Background(), list[i].URL)
 		}(i)
 	}
