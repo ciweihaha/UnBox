@@ -1641,8 +1641,10 @@ func (s *ShellService) vodSearchAll(q string, token uint64) ([]VodItem, error) {
 			if elapsed > 2*time.Second {
 				log.Printf("全站搜索站点 %q 耗时 %s（结果 %d 条）", site, elapsed.Round(time.Millisecond), len(items))
 			}
-			// 吃满超时的站点短时列入跳过名单：下一次全站搜索不再为它白等。
-			if elapsed >= siteSearchTimeout {
+			// 吃满超时且确实失败的站点短时列入跳过名单：下一次全站搜索
+			// 不再为它白等。慢但最终成功的站点不算死站点（它能出结果，
+			// 跳过只会让下一次结果变少）；被新搜索取消的也不算。
+			if err != nil && ctx.Err() == nil && errors.Is(siteCtx.Err(), context.DeadlineExceeded) {
 				s.markSearchSiteDead(site, time.Now().Add(searchDeadSkipFor))
 				log.Printf("全站搜索站点 %q 达到超时上限，%s 内跳过该站点", site, searchDeadSkipFor)
 			}
@@ -1656,10 +1658,9 @@ func (s *ShellService) vodSearchAll(q string, token uint64) ([]VodItem, error) {
 	// 前端会把它当成“搜不到这部片”显示“暂无搜索结果”，用户看不到任何
 	// 错误、也不知道可以重试（D1 实测：首搜 2 条、之后 7 次全 0 结果，
 	// 接口直探明明有结果）。有结果时失败站点不影响整体，照常返回。
-	if len(out) == 0 && (failed.Load() > 0 || skipped.Load() > 0) {
-		return nil, fmt.Errorf("搜索失败：%d 个站点失败、%d 个站点因上次超时被跳过，请检查网络后重试", failed.Load(), skipped.Load())
-	}
-
+	// 无论成功还是报错结束，都要清掉取消句柄并发结尾进度：报错路径
+	// 以前直接 return，searchCancel 指向已结束的搜索，前端搜索框里
+	// 还留着半截进度文本不消失。
 	s.mu.Lock()
 	if s.searchSeq == searchID {
 		s.searchCancel = nil
@@ -1670,6 +1671,9 @@ func (s *ShellService) vodSearchAll(q string, token uint64) ([]VodItem, error) {
 		doneMsg = fmt.Sprintf("搜索完成（%d 个站点失败）", f)
 	}
 	s.emitSearchProgress(searchID, token, q, Progress{Stage: "search", Message: doneMsg, Done: total, Total: total})
+	if len(out) == 0 && (failed.Load() > 0 || skipped.Load() > 0) {
+		return nil, fmt.Errorf("搜索失败：%d 个站点失败、%d 个站点因上次超时被跳过，请检查网络后重试", failed.Load(), skipped.Load())
+	}
 	return out, nil
 }
 

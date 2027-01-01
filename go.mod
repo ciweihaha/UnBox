@@ -7,7 +7,7 @@ go 1.27.4
 
 require (
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/dop251/goja v0.0.0-20261224144934-61795315d335
+	github.com/dop251/goja v0.0.0-20261231123138-920737dd7ef2
 	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
@@ -71,7 +71,7 @@ require (
 	github.com/cyphar/filepath-securejoin v0.7.0 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dlclark/regexp2 v1.12.0 // indirect
-	github.com/dlclark/regexp2/v2 v2.13.0 // indirect
+	github.com/dlclark/regexp2/v2 v2.19.0 // indirect
 	github.com/dop251/goja_nodejs v0.0.0-20261204204235-85041cb04762 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect

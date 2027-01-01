@@ -1298,6 +1298,63 @@ func TestSearchDeadSitesSurviveRestart(t *testing.T) {
 	}
 }
 
+// 回归测试：全站搜索以报错结束时也要清掉取消句柄（与成功路径一致），
+// 否则 searchCancel 指向已结束的搜索，后续取消/新搜索状态对不上。
+func TestVodSearchAllClearsCancelOnError(t *testing.T) {
+	svc := NewShellService(nil, nil, nil)
+	svc.vods = map[string]provider.Provider{
+		"坏站点": errSearchProvider{err: errors.New("规则解析失败")},
+	}
+	if _, err := svc.VodSearchAll("q"); err == nil {
+		t.Fatal("所有站点失败时应返回报错")
+	}
+	svc.mu.RLock()
+	defer svc.mu.RUnlock()
+	if svc.searchCancel != nil {
+		t.Fatal("搜索报错结束后 searchCancel 应已清空")
+	}
+}
+
+// slowSuccessProvider 不理会 ctx、拖过站点超时后仍成功返回结果。
+type slowSuccessProvider struct {
+	provider.Provider
+	delay time.Duration
+	calls *atomic.Int32
+}
+
+func (p slowSuccessProvider) Search(context.Context, string) ([]provider.Item, error) {
+	if p.calls != nil {
+		p.calls.Add(1)
+	}
+	time.Sleep(p.delay)
+	return []provider.Item{{ID: "1", Title: "结果"}}, nil
+}
+
+// 回归测试：慢但最终成功的站点不能进死站点跳过名单——它明明能出结果，
+// 只是慢；列入名单会让下一次搜索直接跳过它、结果变少甚至全空报错。
+func TestVodSearchAllSlowSuccessNotMarkedDead(t *testing.T) {
+	oldTimeout := siteSearchTimeout
+	siteSearchTimeout = 50 * time.Millisecond
+	defer func() { siteSearchTimeout = oldTimeout }()
+
+	var calls atomic.Int32
+	svc := NewShellService(nil, nil, nil)
+	svc.vods = map[string]provider.Provider{
+		"慢但能用": slowSuccessProvider{delay: 150 * time.Millisecond, calls: &calls},
+	}
+	items, err := svc.VodSearchAll("q")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("慢站点成功时应返回结果，got items=%d err=%v", len(items), err)
+	}
+	items, err = svc.VodSearchAll("q")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("慢但成功的站点不应被跳过，第二次搜索 got items=%d err=%v", len(items), err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("两次搜索都应调用站点，Search 被调用了 %d 次", got)
+	}
+}
+
 // 名单全部过期后保存应清掉 store 里的旧名单，而不是留着过期数据
 // 永久残留（下次启动虽会过滤，但残留只会越积越脏）。
 func TestSaveSearchDeadSitesClearsStoreWhenEmpty(t *testing.T) {
