@@ -183,6 +183,9 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "代理地址签名无效", http.StatusForbidden)
 		return
 	}
+	// 滑动续期：TTL 只该回收闲置会话。默认 30 分钟远短于一部电影/一场直播，
+	// 固定到期会让播到一半的分片请求全部 404。签名校验通过（真在播放）才续。
+	p.renew(token)
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), nil)
 	if err != nil {
@@ -235,6 +238,18 @@ func (p *Proxy) lookup(token string) (proxyEntry, bool) {
 	entry.secret = append([]byte(nil), entry.secret...)
 	entry.stream = cloneStream(entry.stream)
 	return entry, true
+}
+
+// renew 把会话过期时间推到 now+ttl；会话已被释放/过期删除时不复活。
+func (p *Proxy) renew(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry, ok := p.streams[token]
+	if !ok {
+		return
+	}
+	entry.expiresAt = p.now().Add(p.ttl)
+	p.streams[token] = entry
 }
 
 func (p *Proxy) rewriteManifest(token string, secret []byte, base *url.URL, body string) string {

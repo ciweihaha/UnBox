@@ -109,19 +109,19 @@ func (p *Player) switchToNext(gen int64) {
 	if gen != p.gen {
 		return // 等锁期间已有新会话，旧切换作废
 	}
-	if p.index+1 >= len(p.candidates) {
-		return
-	}
-	p.index++
-	next := p.candidates[p.index]
-	s := p.stream
 	// Load 在锁内同步执行，与新会话的 Load 互斥：切换要么先完成（新 Load
 	// 随后覆盖，最终仍是新会话），要么排队等新 Load 完成并因代际已变而
 	// 跳过；新会话永远最后生效，旧备份绝不会盖掉用户新选的流。
-	// switchToNext 由后台事件循环调用，Load 失败无法回传给任何调用方；
-	// 仅记日志，仍不改行为（下一次终端事件会再尝试切到下一条）。
-	if err := p.inner.Load(context.Background(), streamWith(s, next)); err != nil {
-		log.Printf("故障切换加载备用源失败 url=%s: %v（切源由后台事件循环触发，失败无法回传给调用方）", next, err)
+	// Load 同步失败（mpv 已退出/IPC 连不上）不会再发终端事件，所以必须在
+	// 同一次切换里继续尝试后续备用源，只记日志等下一次事件会永远停在死源。
+	for p.index+1 < len(p.candidates) {
+		p.index++
+		next := p.candidates[p.index]
+		if err := p.inner.Load(context.Background(), streamWith(p.stream, next)); err != nil {
+			log.Printf("故障切换加载备用源失败 url=%s: %v，继续尝试下一条", next, err)
+			continue
+		}
+		return
 	}
 }
 

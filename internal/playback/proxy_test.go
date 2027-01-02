@@ -215,6 +215,37 @@ func TestProxyReleaseDropsSessionWithoutTTL(t *testing.T) {
 	}
 }
 
+// TestProxyActiveSessionRenewsExpiry 正在播放的会话不能在 TTL 到点时被掐断：
+// 默认 TTL 只有 30 分钟，一部电影/一场直播远超这个时长，分片请求持续到达
+// 就应滑动续期；只有闲置超过 TTL 才过期。
+func TestProxyActiveSessionRenewsExpiry(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "segment")
+	}))
+	defer upstream.Close()
+
+	proxy := NewProxy(upstream.Client(), time.Minute)
+	t.Cleanup(func() { _ = proxy.Close() })
+	now := time.Unix(100, 0)
+	proxy.now = func() time.Time { return now }
+	proxyURL, err := proxy.Register(context.Background(), player.Stream{URL: upstream.URL + "/a.ts"})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	// 每 50 秒拉一个分片，连续拉过注册后 150 秒（远超 1 分钟 TTL）仍应可用。
+	for i := 0; i < 3; i++ {
+		now = now.Add(50 * time.Second)
+		if status := getStatus(t, proxyURL); status != http.StatusOK {
+			t.Fatalf("活跃播放第 %d 次请求状态 = %d, want 200", i+1, status)
+		}
+	}
+	// 停拉后闲置超过 TTL，应过期。
+	now = now.Add(2 * time.Minute)
+	if status := getStatus(t, proxyURL); status != http.StatusNotFound {
+		t.Fatalf("闲置过期状态 = %d, want 404", status)
+	}
+}
+
 func getBody(t *testing.T, rawURL string) string {
 	t.Helper()
 	resp, err := http.Get(rawURL)

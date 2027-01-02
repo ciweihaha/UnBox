@@ -37,6 +37,7 @@ func New(channels []config.Channel) *Provider {
 	p := &Provider{byID: make(map[string]int)}
 	seen := map[string]bool{}
 	for _, ch := range channels {
+		ch.URLs = cleanURLs(ch.URLs)
 		// 库里已存坏的频道名/分组名（CP437 二重编码乱码）在这里修回中文，
 		// 界面直接显示正常，不用用户重新导入；修好后下次保存即落盘干净数据。
 		ch.Name = repairMojibake(ch.Name)
@@ -50,7 +51,7 @@ func New(channels []config.Channel) *Provider {
 		}
 		if i, ok := p.byID[channelID(ch.Group, ch.Name)]; ok {
 			existing := &p.channels[i]
-			existing.URLs = append(existing.URLs, ch.URLs...)
+			existing.URLs = cleanURLs(append(existing.URLs, ch.URLs...))
 			if existing.Logo == "" {
 				existing.Logo = ch.Logo
 			}
@@ -173,11 +174,28 @@ func Assemble(entries []Entry) []config.Channel {
 		e.Group = repairMojibake(e.Group)
 		key := channelID(e.Group, e.Name)
 		if i, ok := idx[key]; ok {
-			out[i].URLs = append(out[i].URLs, e.URL)
+			out[i].URLs = cleanURLs(append(out[i].URLs, e.URL))
 			continue
 		}
 		idx[key] = len(out)
-		out = append(out, config.Channel{Name: e.Name, Group: e.Group, Logo: e.Logo, URLs: []string{e.URL}})
+		out = append(out, config.Channel{Name: e.Name, Group: e.Group, Logo: e.Logo, URLs: cleanURLs([]string{e.URL})})
+	}
+	return out
+}
+
+// cleanURLs 保序去重并滤掉空地址：聚合源同频道重复同一 URL 很常见，
+// 重复条目会被重复探测、failover 对同一死地址反复"切换"；空地址排在
+// 首位时 Resolve 直接报错，后面的有效备用源永远用不上。
+func cleanURLs(urls []string) []string {
+	seen := make(map[string]bool, len(urls))
+	out := make([]string, 0, len(urls))
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
 	}
 	return out
 }

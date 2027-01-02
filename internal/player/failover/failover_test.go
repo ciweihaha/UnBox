@@ -2,6 +2,7 @@ package failover
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -11,9 +12,10 @@ import (
 
 // fakePlayer 是一个可编程的 inner Player，用于驱动事件。
 type fakePlayer struct {
-	mu     sync.Mutex
-	loaded []string
-	events chan player.Event
+	mu       sync.Mutex
+	loaded   []string
+	failURLs map[string]bool
+	events   chan player.Event
 }
 
 func newFakePlayer() *fakePlayer {
@@ -23,7 +25,11 @@ func newFakePlayer() *fakePlayer {
 func (f *fakePlayer) Load(ctx context.Context, s player.Stream) error {
 	f.mu.Lock()
 	f.loaded = append(f.loaded, s.URL)
+	fail := f.failURLs[s.URL]
 	f.mu.Unlock()
+	if fail {
+		return errors.New("模拟 Load 同步失败")
+	}
 	return nil
 }
 func (f *fakePlayer) emit(k player.EventKind) { f.events <- player.Event{Kind: k} }
@@ -275,6 +281,25 @@ func TestFailoverStaleSwitchDoesNotClobberNewLoad(t *testing.T) {
 	if len(got) == 0 || got[len(got)-1] != "http://b" {
 		t.Fatalf("loaded = %v，最终生效的应是新会话 b", got)
 	}
+}
+
+// TestFailoverSkipsBackupWhoseLoadFailsSync 切备用源时 Load 同步失败
+// （mpv 已退出/IPC 连不上）不会再有终端事件，必须在同一次切换里继续
+// 尝试下一条备用源，不能停在死源上。
+func TestFailoverSkipsBackupWhoseLoadFailsSync(t *testing.T) {
+	inner := newFakePlayer()
+	inner.failURLs = map[string]bool{"http://b1": true}
+	fp := New(inner, nil)
+	defer fp.Close()
+	s := player.Stream{URL: "http://primary", Backups: []string{"http://b1", "http://b2"}}
+	if err := fp.Load(context.Background(), s); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	inner.emit(player.EventError) // 只一次终端事件
+	waitFor(t, func() bool {
+		got := inner.loadedURLs()
+		return len(got) == 3 && got[2] == "http://b2"
+	})
 }
 
 func waitFor(t *testing.T, cond func() bool) {

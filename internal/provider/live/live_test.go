@@ -164,3 +164,33 @@ func TestNewUnclassifiedGroup(t *testing.T) {
 		t.Fatalf("Detail(%q) = %v", id, err)
 	}
 }
+
+// TestNewDedupesAndDropsEmptyURLs 同名合并后重复 URL 只留一条、空 URL 滤掉：
+// 重复地址会被重复探测、failover 对同一死地址反复"切换"；首条为空时
+// Resolve 直接报错，后面的有效备用源永远用不上。
+func TestNewDedupesAndDropsEmptyURLs(t *testing.T) {
+	p := New([]config.Channel{
+		{Name: "A", Group: "G", URLs: []string{"", "http://x/a.m3u8"}},
+		{Name: "A", Group: "G", URLs: []string{"http://x/a.m3u8", "http://x/b.m3u8", " "}},
+	})
+	stream, err := p.Resolve(context.Background(), "G/A")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if stream.URL != "http://x/a.m3u8" || len(stream.Backups) != 1 || stream.Backups[0] != "http://x/b.m3u8" {
+		t.Fatalf("stream = %+v，期望 URL=a Backups=[b]", stream)
+	}
+}
+
+// TestAssembleDedupesURLs M3U 同频道重复同一 URL 只留一条。
+func TestAssembleDedupesURLs(t *testing.T) {
+	out := Assemble([]Entry{
+		{Name: "A", Group: "G", URL: "http://x/a.m3u8"},
+		{Name: "A", Group: "G", URL: "http://x/a.m3u8"},
+		{Name: "A", Group: "G", URL: ""},
+		{Name: "A", Group: "G", URL: "http://x/b.m3u8"},
+	})
+	if len(out) != 1 || len(out[0].URLs) != 2 {
+		t.Fatalf("Assemble = %+v，期望 1 频道 2 条 URL", out)
+	}
+}
